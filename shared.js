@@ -437,21 +437,42 @@
     });
   };
 
-  /* Download one attachment's bytes. Trello needs the key and token in an Authorization header. */
+  /* Download one attachment's bytes. Browsers block most direct downloads from Trello, so this tries,
+     in order: the relay in config.contractProxy (if set), Trello's API with key/token in the address,
+     then Trello's API with an Authorization header. The error lists what each attempt got. */
   P.downloadFile = function (t, att) {
     return rest(t).then(function (c) {
       var fname = att.fileName || att.name || 'contract.pdf';
       if (!/%[0-9A-F]{2}/i.test(fname)) fname = encodeURIComponent(fname);
-      var headers = { Authorization: 'OAuth oauth_consumer_key="' + CFG.appKey + '", oauth_token="' + c.token + '"' };
-      var urls = ['https://api.trello.com/1/cards/' + c.cardId + '/attachments/' + att.id + '/download/' + fname];
-      if (att.url) urls.push(att.url);
-      function tryAt(i) {
-        return fetch(urls[i], { headers: headers }).then(function (res) {
-          if (!res.ok) throw new Error('Trello would not send the contract (' + res.status + ')');
+      var api = 'https://api.trello.com/1/cards/' + c.cardId + '/attachments/' + att.id + '/download/' + fname;
+      var header = { Authorization: 'OAuth oauth_consumer_key="' + CFG.appKey + '", oauth_token="' + c.token + '"' };
+      var tries = [];
+      if (CFG.contractProxy) tries.push({ label: 'relay', go: function () {
+        return fetch(CFG.contractProxy, { method: 'POST', headers: { 'Content-Type': 'text/plain' },
+          body: JSON.stringify({ card: c.cardId, attachment: att.id, key: CFG.appKey, token: c.token }) });
+      } });
+      tries.push({ label: 'address', go: function () { return fetch(api + '?' + c.auth); } });
+      tries.push({ label: 'header', go: function () { return fetch(api, { headers: header }); } });
+      var notes = [];
+      function attempt(i) {
+        if (i >= tries.length) {
+          var e = new Error('Trello would not send the contract (' + notes.join('; ') + ').' +
+            (CFG.contractProxy ? '' : ' Set up the contract relay (see the setup guide).'));
+          throw e;
+        }
+        return tries[i].go().then(function (res) {
+          if (!res.ok) throw new Error(String(res.status));
           return res.arrayBuffer();
-        }).catch(function (e) { if (i + 1 < urls.length) return tryAt(i + 1); throw e; });
+        }).then(function (buf) {
+          var head = String.fromCharCode.apply(null, new Uint8Array(buf.slice(0, 5)));
+          if (head !== '%PDF-') throw new Error('not a PDF');
+          return buf;
+        }).catch(function (err) {
+          notes.push(tries[i].label + ': ' + ((err && err.message) || err));
+          return attempt(i + 1);
+        });
       }
-      return tryAt(0);
+      return attempt(0);
     });
   };
 
