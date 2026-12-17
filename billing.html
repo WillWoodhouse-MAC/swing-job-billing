@@ -155,7 +155,10 @@
     });
     var y = window.scrollY;
     page.textContent = '';
-    if (meta.needsAuth) {
+    if (meta.readOnly) {
+      page.appendChild(el('div', { class: 'notice warn-notice' }, [el('span', { text: 'You can look at this sheet, but Trello won\u2019t let you save it: you\u2019re not a member of this board, or you\u2019re on it as an Observer. Click Join board at the top of the board, or ask a board admin to make you a Member, then press Ctrl + F5. Preview still works.' })]));
+    }
+    if (meta.needsAuth && !meta.readOnly) {
       page.appendChild(el('div', { class: 'notice' }, [
         el('span', { text: 'One-time step: allow this Power-Up to read the contracts and attach the billing PDF.' }),
         el('button', { class: 'btn sm', type: 'button', text: 'Allow', onclick: doAuthorize })
@@ -273,8 +276,16 @@
         unitBox.textContent = ''; unitBox.appendChild(unitSelect(m)); touch(); refreshFlag();
       });
       name.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addBtn.click(); } });
+      // Note for just this line: hidden until "Note" is clicked, always shown once it has text
+      var noteBox = area(m, 'n', { class: 'box line-note-input', rows: 1, placeholder: 'Note for this line, e.g. 2 damaged, replaced on site', 'aria-label': 'Note for ' + (m.d || 'this material') }, function () { noteBtn.classList.toggle('has', !!(m.n || '').trim()); });
+      var noteLine = el('div', { class: 'line-note' + ((m.n || '').trim() ? ' open' : '') }, [noteBox]);
+      var noteBtn = el('button', { class: 'note-btn' + ((m.n || '').trim() ? ' has' : ''), type: 'button', title: 'Note for this line', 'aria-label': 'Note for this line', text: 'Note', onclick: function () {
+        // closed -> open; open and empty -> close; open with text -> stays open (just focus it)
+        if (noteLine.classList.contains('open') && !(m.n || '').trim()) { noteLine.classList.remove('open'); return; }
+        noteLine.classList.add('open'); noteBox.focus();
+      } });
       row = el('div', { class: rowClass(m) }, [
-        el('div', { class: 'm-name' }, [name, flag]),
+        el('div', { class: 'm-name' }, [name, el('div', { class: 'name-sub' }, [flag, noteBtn])]),
         unitBox,
         el('div', { class: 'm-cc' }, [ccBox]),
         el('div', { class: 'm-cq num', title: 'Quantity on the contract' }, [
@@ -282,12 +293,13 @@
         ]),
         el('div', { class: 'm-qty' }, [el('span', { class: 'lbl', text: 'Billed' }), stepper(m, 'q', 'billed quantity', refreshFlag)]),
         el('button', { class: 'x', type: 'button', 'aria-label': 'Remove material', title: 'Remove', text: '\u00D7', onclick: function () {
-          sec.items.splice(sec.items.indexOf(m), 1); row.remove(); touch(); refreshMeta();
+          sec.items.splice(sec.items.indexOf(m), 1); wrap.remove(); touch(); refreshMeta();
         } })
       ]);
-      rows.appendChild(row);
+      var wrap = el('div', { class: 'item' }, [row, noteLine]);
+      rows.appendChild(wrap);
       refreshFlag();
-      return row;
+      return wrap;
     }
     if (!sec.items.length) sec.items.push(Swing.newItem());
     sec.items.forEach(itemRow);
@@ -335,6 +347,10 @@
       page.appendChild(el('div', { class: 'empty-note', text: sage ? 'No materials yet. Load a contract above, or add a section without a PDF.' : 'No materials yet. (The Sage material list didn\u2019t load, so cost codes won\u2019t fill in.)' }));
     }
     sheet.sections.forEach(renderSection);
+    page.appendChild(el('section', { class: 'panel' }, [
+      el('div', { class: 'panel-head' }, [el('h2', { text: 'Overall notes' }), el('span', { class: 'muted small', text: 'For the whole job; printed at the top of the PDF' })]),
+      el('div', { class: 'panel-body' }, [area(sheet, 'notes', { class: 'box', rows: 3, placeholder: 'e.g. Bill T&M but not to exceed contract' })])
+    ]));
   }
 
   /* ---------- reading contracts ---------- */
@@ -521,7 +537,7 @@
     var d = JSON.parse(JSON.stringify(sheet));
     d.sections = d.sections.map(function (sec) {
       sec.items = Swing.cleanSectionItems(sec).map(function (m) {
-        return { d: (m.d || '').trim(), u: (m.u || '').trim(), cc: String(m.cc == null ? '' : m.cc).trim(), q: String(m.q == null ? '' : m.q).trim(), cq: String(m.cq == null ? '' : m.cq).trim() };
+        return { d: (m.d || '').trim(), u: (m.u || '').trim(), cc: String(m.cc == null ? '' : m.cc).trim(), q: String(m.q == null ? '' : m.q).trim(), cq: String(m.cq == null ? '' : m.cq).trim(), n: (m.n || '').trim() };
       });
       return sec;
     }).filter(function (sec) { return sec.items.length || sec.contract || (sec.notes || '').trim() || (sec.title || '').trim(); });
@@ -551,10 +567,13 @@
       if (err && err.code === 'NOT_AUTHORIZED') {
         meta.needsAuth = true; render();
         setStatus('Saved. Tap \u201CAllow\u201D at the top to attach the PDF.', 'err');
+      } else if (/not editable|scope|permission|unauthori[sz]ed|401|403/i.test((err && err.message) || '')) {
+        meta.readOnly = true; render();
+        setStatus('Not saved: Trello won\u2019t let your account change this card (see the yellow note at the top).', 'err');
       } else {
         setStatus((err && err.message) || 'Something went wrong while saving.', 'err');
       }
-    }).then(function () { saving = false; saveBtn.disabled = false; saveBtn.textContent = 'Save & Update PDF'; });
+    }).then(function () { saving = false; saveBtn.disabled = !!meta.readOnly; saveBtn.textContent = 'Save & Update PDF'; });
   }
 
   function attachCurrent() {
@@ -610,13 +629,16 @@
     Swing.loadBank(t),
     Swing.isAuthorized(t),
     Swing.loadSage(),
-    t.board('name').catch(function () { return {}; })
+    t.board('name').catch(function () { return {}; }),
+    (t.memberCanWriteToModel ? Promise.resolve().then(function () { return t.memberCanWriteToModel('card'); }).catch(function () { return true; }) : Promise.resolve(true))
   ]).then(function (r) {
     var saved = r[0], card = r[1], f = r[2] || {};
     bank = r[3] || bank;
     meta.needsAuth = !r[4];
     sage = r[5];
     boardName = (r[6] && r[6].name) || '';
+    meta.readOnly = r[7] === false;
+    if (meta.readOnly) { saveBtn.disabled = true; saveBtn.title = 'Your Trello account can\u2019t change this card'; }
     boardForeman = Swing.foremanFromBoard(boardName);
     fieldForeman = f['foreman'] || '';
     var p = Swing.parseCardName(card.name);

@@ -10,7 +10,7 @@
 
   /* item: d = material, u = unit, q = quantity used (billed), cq = quantity on the contract ('' if added by hand) */
   /* cc = cost code (from the Sage Material List when the material is on it) */
-  P.newItem = function () { return { d: '', u: '', cc: '', q: '', cq: '' }; };
+  P.newItem = function () { return { d: '', u: '', cc: '', q: '', cq: '', n: '' }; };
 
   /* ---------- Sage Material List (materials.json, copied from Coda every hour) ---------- */
   P.loadSage = function () {
@@ -115,7 +115,7 @@
       x: (d.sections || []).map(function (sec) {
         var c = sec.contract;
         return [c ? c.id : '', c ? c.name : '', c ? (c.at || '') : '', sec.title || '', sec.notes || '',
-          (sec.items || []).map(function (m) { return [m.d || '', m.u || '', m.cc || '', String(m.q == null ? '' : m.q), String(m.cq == null ? '' : m.cq)]; })];
+          (sec.items || []).map(function (m) { return (function (a) { if ((m.n || '').trim()) a.push(m.n.trim()); return a; })([m.d || '', m.u || '', m.cc || '', String(m.q == null ? '' : m.q), String(m.cq == null ? '' : m.cq)]); })];
       }) };
   }
   function unpackSheet(o) {
@@ -125,7 +125,7 @@
       year: o.y, notes: o.n, ts: o.ts, updated: o.up, by: o.by, pdfId: o.p,
       sections: o.x.map(function (r) {
         return { contract: r[0] || r[1] ? { id: r[0], name: r[1], at: r[2], local: /^local-/.test(r[0]) } : null, title: r[3], notes: r[4],
-          items: (r[5] || []).map(function (a) { return { d: a[0], u: a[1], cc: a[2], q: a[3], cq: a[4] }; }) };
+          items: (r[5] || []).map(function (a) { return { d: a[0], u: a[1], cc: a[2], q: a[3], cq: a[4], n: a[5] || '' }; }) };
       }) };
   }
   P.encodeSheet = function (d) { return P.encode(packSheet(d)); };
@@ -348,7 +348,8 @@
       if (!P.inSage(sage, m)) note = (note ? note + '  \u00B7  ' : '') + 'Not in Sage list';
       return note;
     }
-    function rowH(m) { font('normal', 11); return Math.max(ROW, 8 + rowLines(m).length * 13 + (rowNote(m) ? 11 : 0)); }
+    function lineNote(m) { font('italic', 9.5); return (m.n || '').trim() ? wrap('Note: ' + m.n.trim(), CW - 24) : []; }
+    function rowH(m) { var ln = lineNote(m); font('normal', 11); return Math.max(ROW, 8 + rowLines(m).length * 13 + (rowNote(m) ? 11 : 0)) + (ln.length ? ln.length * 12 + 2 : 0); }
     function tableHead(qtyLabel1, qtyLabel2) {
       font('bold', 7.5); color(MUTED);
       doc.text('MATERIAL', M + 8, y + 11, { charSpace: 0.6 });
@@ -390,6 +391,8 @@
         else if (k % 2 === 1) { fill(SOFT); doc.rect(M, y, CW, rh, 'F'); }
         font('normal', 11); color(INK); dl.forEach(function (ln, j) { doc.text(ln, M + 8, y + 14 + j * 13); });
         if (note) { font('bold', 7.5); color(AMBER); doc.text(note.toUpperCase(), M + 8, y + 14 + dl.length * 13 - 1, { charSpace: 0.4 }); }
+        var ln = lineNote(m);
+        if (ln.length) { var ny = y + rh - ln.length * 12 - 4; font('italic', 9.5); color(INK); ln.forEach(function (t2, j) { doc.text(t2, M + 16, ny + 9 + j * 12); }); }
         font('normal', 10.5); color(MUTED); doc.text(wrap(m.u || '', CCX - UX - 8)[0] || '', UX, y + 14);
         doc.text(String(m.cc || ''), CCX, y + 14);
         doc.text(isNaN(P.num(m.cq)) ? '\u2014' : String(m.cq), CQ, y + 14, { align: 'right' });

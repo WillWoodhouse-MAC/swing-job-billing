@@ -327,3 +327,18 @@ body.modal-open { overflow: hidden; }
 
 .badge.sum { background: #e8eef7; color: #2c4a72; }
 .pick .raw { white-space: normal; }
+
+
+/* ---- line notes ---- */
+.item { border-bottom: 1px solid #efede6; }
+.item .tr { border-bottom: 0; }
+.name-sub { display: flex; align-items: center; gap: 8px; min-height: 0; }
+.note-btn { border: 0; background: none; padding: 0 2px; font-size: 11.5px; font-weight: 700; color: #9a9d93; cursor: pointer; }
+.note-btn:hover { color: var(--green-label); }
+.note-btn.has { color: var(--green-label); }
+.note-btn.has::before { content: '\270E  '; }
+.line-note { display: none; padding: 0 16px 10px 16px; }
+.line-note.open { display: block; }
+.line-note-input { width: 100%; font-size: 14px; padding: 6px 10px; min-height: 34px; resize: vertical; }
+
+.notice.warn-notice { background: #fbefd0; border-color: #ecdcae; color: #6b4700; }
