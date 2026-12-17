@@ -20,16 +20,18 @@ window.SWING_CONFIG = {
               '10062', '10060', '10991', '12020', '8900', '10310'],
 
   // "Unit" dropdown (Custom… is always added; custom units people type are remembered)
-  units: ['Yards', 'Bags', 'Rolls', 'Pieces', 'Flats', 'Gallons', 'Tons', 'Pallets', 'Sq Ft', 'Linear Ft', 'Hours'],
+  units: ['Yards', 'Boxes', 'Bags', 'Rolls', 'Pieces', 'Flats', 'Gallons', 'Tons', 'Pallets', 'Sq Ft', 'Linear Ft', 'Hours'],
 
-  // Material suggestions offered while typing. Starts empty: every material that is
-  // imported from a contract or typed in is remembered for the whole workspace.
+  // Extra material suggestions. The main list is the Sage Material List, copied from Coda
+  // into materials.json every hour (see README). Materials typed in that aren't on it are
+  // also remembered for the whole workspace.
   materials: [],
 
   // Reading the contract PDF attached to the card.
   // Words in the contract that mean each unit (lower case). Add any your contracts use.
   unitWords: {
-    'Yards':     ['yd', 'yds', 'yard', 'yards', 'cu yd', 'cu yds', 'cy', 'cubic yard', 'cubic yards'],
+    'Yards':     ['cu/yd', 'cu/yds', 'yd', 'yds', 'yard', 'yards', 'cu yd', 'cu yds', 'cy', 'cubic yard', 'cubic yards'],
+    'Boxes':     ['box', 'boxes', 'bx'],
     'Bags':      ['bag', 'bags', 'bg'],
     'Rolls':     ['roll', 'rolls', 'rl'],
     'Pieces':    ['pc', 'pcs', 'piece', 'pieces', 'ea', 'each'],
@@ -37,11 +39,12 @@ window.SWING_CONFIG = {
     'Gallons':   ['gal', 'gals', 'gallon', 'gallons'],
     'Tons':      ['ton', 'tons', 'tn'],
     'Pallets':   ['pallet', 'pallets', 'plt'],
-    'Sq Ft':     ['sq ft', 'sqft', 'sf', 'square feet', 'square foot'],
+    'Sq Ft':     ['sq/ft', 'sq ft', 'sqft', 'sf', 'square feet', 'square foot'],
     'Linear Ft': ['ln ft', 'lin ft', 'lf', 'linear feet', 'linear foot', 'linear ft'],
     'Hours':     ['hr', 'hrs', 'hour', 'hours', 'man hours', 'man hrs']
   },
   // Contract lines containing any of these words are never offered as materials
   ignoreWords: ['total', 'subtotal', 'tax', 'deposit', 'balance', 'payment', 'signature', 'signed',
-                'date', 'phone', 'email', 'page', 'invoice', 'estimate #', 'job #', 'proposal #', 'terms']
+                'date', 'phone', 'email', 'page', 'invoice', 'estimate #', 'job #', 'proposal #', 'terms',
+                'job number', 'job name', 'down payment', 'contract total', 'accepted', 'docusign', 'envelope id']
 };

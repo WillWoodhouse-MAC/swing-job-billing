@@ -56,7 +56,7 @@
   var t = TrelloPowerUp.iframe({ appKey: CFG.appKey, appName: CFG.appName });
   var page = document.getElementById('page');
   var statusEl = document.getElementById('status');
-  var sheet = null, meta = {}, bank = { mats: [], units: [] }, dirty = false, view = 'materials';
+  var sheet = null, meta = {}, bank = { mats: [], units: [] }, sage = null, dirty = false, view = 'materials';
   var contract = { files: null, chosen: '', busy: false, msg: '', err: false };
 
   /* ---------- helpers ---------- */
@@ -90,7 +90,7 @@
       wrap.textContent = '';
       var s = el('select', { class: 'cell unit', 'aria-label': 'Unit' });
       s.appendChild(el('option', { value: '', text: 'Unit' }));
-      Swing.allUnits(bank).forEach(function (o) { s.appendChild(el('option', { value: o, text: o })); });
+      Swing.allUnits(bank, sage).forEach(function (o) { s.appendChild(el('option', { value: o, text: o })); });
       s.appendChild(el('option', { value: '__custom', text: 'Custom…' }));
       s.value = m.u || '';
       s.classList.toggle('blank', !m.u);
@@ -103,11 +103,11 @@
     function showInput(focus) {
       wrap.textContent = '';
       var i = input(m, 'u', { class: 'cell unit custom-unit', placeholder: 'Type unit', 'aria-label': 'Custom unit' });
-      i.addEventListener('blur', function () { if (!m.u || Swing.allUnits(bank).indexOf(m.u) >= 0) showSelect(); });
+      i.addEventListener('blur', function () { if (!m.u || Swing.allUnits(bank, sage).indexOf(m.u) >= 0) showSelect(); });
       wrap.appendChild(i);
       if (focus) setTimeout(function () { i.focus(); }, 0);
     }
-    if (m.u && Swing.allUnits(bank).indexOf(m.u) < 0) showInput(false); else showSelect();
+    if (m.u && Swing.allUnits(bank, sage).indexOf(m.u) < 0) showInput(false); else showSelect();
     return wrap;
   }
   function field(label, control, cls) {
@@ -123,7 +123,7 @@
     if (!sheet) return;
     document.getElementById('title').textContent = sheet.customer || 'New customer';
     document.getElementById('addr').textContent = [sheet.address, sheet.city].filter(Boolean).join(', ') || 'No address yet';
-    document.getElementById('jobline').textContent = [sheet.job ? 'Job #' + sheet.job : '', sheet.service, sheet.costCode ? 'Cost code ' + sheet.costCode : ''].filter(Boolean).join(' · ');
+    document.getElementById('jobline').textContent = [sheet.job ? 'Job #' + sheet.job : '', sheet.service, sheet.costCode ? 'Job cost code ' + sheet.costCode : ''].filter(Boolean).join(' · ');
     var st = Swing.stats(sheet);
     document.getElementById('cMat').textContent = st.items;
     var sm = document.getElementById('summary'); sm.textContent = '';
@@ -140,9 +140,9 @@
 
   function fillDatalists() {
     var ml = document.getElementById('matList'); ml.textContent = '';
-    Swing.allMaterials(bank).forEach(function (m) { ml.appendChild(el('option', { value: m })); });
+    Swing.allMaterials(bank, sage).forEach(function (m) { ml.appendChild(el('option', { value: m })); });
     var ul = document.getElementById('unitList'); ul.textContent = '';
-    Swing.allUnits(bank).forEach(function (u) { ul.appendChild(el('option', { value: u })); });
+    Swing.allUnits(bank, sage).forEach(function (u) { ul.appendChild(el('option', { value: u })); });
   }
 
   /* ---------- views ---------- */
@@ -181,7 +181,7 @@
       el('div', { class: 'panel-body' }, [
         field('Service', input(sheet, 'service', { class: 'box', placeholder: 'Spring Gravel Work' })),
         el('div', { class: 'grid-2' }, [
-          field('Cost code', input(sheet, 'costCode', { class: 'box', inputmode: 'numeric' })),
+          field('Job cost code', input(sheet, 'costCode', { class: 'box', inputmode: 'numeric' })),
           field('Foreman', input(sheet, 'foreman', { class: 'box' }))
         ]),
         field('Notes for the office', area(sheet, 'notes', { class: 'box', rows: 3, placeholder: 'e.g. Bill T&M but not to exceed contract' }))
@@ -236,14 +236,26 @@
       var flag = el('span', { class: 'flag' });
       function refreshFlag() {
         var c = Swing.change(m);
-        row.className = rowClass(m);
-        flag.textContent = c === 'added' ? 'Not on contract' : c === 'removed' ? 'Not used' : c === 'more' ? 'More than contract' : c === 'less' ? 'Less than contract' : '';
+        var txt = c === 'added' ? 'Not on contract' : c === 'removed' ? 'Not used' : c === 'more' ? 'More than contract' : c === 'less' ? 'Less than contract' : '';
+        if (!Swing.inSage(sage, m)) txt = (txt ? txt + ' \u00B7 ' : '') + 'Not in Sage list';
+        row.className = rowClass(m) + (txt && c === 'same' ? ' changed' : '');
+        flag.textContent = txt;
       }
-      var name = input(m, 'd', { class: 'cell name', list: 'matList', placeholder: 'Material', 'aria-label': 'Material' });
+      var name = input(m, 'd', { class: 'cell name', list: 'matList', placeholder: 'Material', 'aria-label': 'Material' }, function () { if (row) refreshFlag(); });
+      var unitBox = el('div', { class: 'm-unit' }, [unitSelect(m)]);
+      var ccBox = input(m, 'cc', { class: 'cell cc', inputmode: 'numeric', placeholder: '\u2014', 'aria-label': 'Cost code' });
+      // Picking a material from the Sage list fills in its unit and cost code
+      name.addEventListener('change', function () {
+        var hit = Swing.matchSage(sage, m.d, m.u, true);
+        if (!hit) return;
+        m.d = hit.name; name.value = hit.name; m.u = hit.unit; m.cc = hit.cc; ccBox.value = hit.cc;
+        unitBox.textContent = ''; unitBox.appendChild(unitSelect(m)); touch(); refreshFlag();
+      });
       name.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addBtn.click(); } });
       row = el('div', { class: rowClass(m) }, [
         el('div', { class: 'm-name' }, [name, flag]),
-        el('div', { class: 'm-unit' }, [unitSelect(m)]),
+        unitBox,
+        el('div', { class: 'm-cc' }, [ccBox]),
         el('div', { class: 'm-cq num', title: 'Quantity on the contract' }, [
           el('span', { class: 'lbl', text: 'Contract ' }), el('b', { text: isNaN(Swing.num(m.cq)) ? '—' : String(m.cq) })
         ]),
@@ -267,9 +279,9 @@
       itemRow(m).querySelector('.name').focus();
     } });
     page.appendChild(el('section', { class: 'panel' }, [
-      el('div', { class: 'panel-head' }, [el('h2', { text: 'Materials to Bill' }), el('span', { class: 'muted small', text: 'Change Billed to what was actually used' })]),
+      el('div', { class: 'panel-head' }, [el('h2', { text: 'Materials to Bill' }), el('span', { class: 'muted small', text: sage ? 'Change Billed to what was actually used' : 'Sage material list not loaded yet' })]),
       el('div', { class: 'table' }, [
-        el('div', { class: 'tr th bill-grid' }, [el('span', { text: 'Material' }), el('span', { text: 'Unit' }), el('span', { class: 'r', text: 'Contract' }), el('span', { class: 'c', text: 'Billed' }), el('span')]),
+        el('div', { class: 'tr th bill-grid' }, [el('span', { text: 'Material' }), el('span', { text: 'Unit' }), el('span', { text: 'Cost Code' }), el('span', { class: 'r', text: 'Contract' }), el('span', { class: 'c', text: 'Billed' }), el('span')]),
         rows
       ]),
       el('div', { class: 'loc-foot' }, [addBtn])
@@ -309,7 +321,11 @@
 
   /* Dialog listing what was found; the manager ticks what goes on the sheet */
   function openImport(att, res) {
-    var picks = res.found.map(function (f) { return { on: f.sure, q: f.q, u: f.u, d: f.d, raw: f.raw, sure: f.sure }; });
+    var picks = res.found.map(function (f) {
+      var hit = Swing.matchSage(sage, f.d, f.u);
+      return hit ? { on: true, q: f.q, u: hit.unit, d: hit.name, cc: hit.cc, raw: f.raw, sure: true, sage: true }
+                 : { on: f.sure, q: f.q, u: f.u, d: f.d, cc: '', raw: f.raw, sure: f.sure, sage: false };
+    });
     var existing = Swing.cleanItems(sheet);
     var opts = { replace: !existing.length || existing.every(function (m) { return Swing.change(m) === 'same'; }) };
     var overlay = el('div', { class: 'overlay' });
@@ -322,10 +338,19 @@
       var cb = el('input', { type: 'checkbox', checked: p.on, 'aria-label': 'Include', onchange: function () { p.on = cb.checked; r.classList.toggle('off', !p.on); refreshCount(); } });
       var q = el('input', { class: 'cell num', value: p.q, inputmode: 'decimal', 'aria-label': 'Quantity', oninput: function () { p.q = q.value; } });
       var u = el('input', { class: 'cell', value: p.u, list: 'unitList', placeholder: 'Unit', 'aria-label': 'Unit', oninput: function () { p.u = u.value; } });
-      var d = el('input', { class: 'cell strong', value: p.d, placeholder: 'Material', 'aria-label': 'Material', oninput: function () { p.d = d.value; refreshCount(); } });
+      var badge = el('span', { class: 'badge' });
+      function refreshBadge() {
+        var on = sage && Swing.inSage(sage, p);
+        badge.className = 'badge ' + (on ? 'ok' : 'no');
+        badge.textContent = !sage ? '' : on ? 'Sage \u00B7 ' + (p.cc || 'no cost code') : 'Not in Sage list';
+      }
+      var d = el('input', { class: 'cell strong', value: p.d, list: 'matList', placeholder: 'Material', 'aria-label': 'Material',
+        oninput: function () { p.d = d.value; refreshCount(); refreshBadge(); },
+        onchange: function () { var hit = Swing.matchSage(sage, p.d, p.u, true); if (hit) { p.d = hit.name; p.u = hit.unit; p.cc = hit.cc; d.value = hit.name; u.value = hit.unit; } refreshBadge(); } });
       var r = el('div', { class: 'pick' + (p.on ? '' : ' off') }, [
-        cb, q, u, el('div', { class: 'pick-d' }, [d, el('div', { class: 'raw', text: p.raw ? '“' + p.raw + '”' : 'Added by hand' })])
+        cb, q, u, el('div', { class: 'pick-d' }, [d, el('div', { class: 'raw' }, [badge, el('span', { text: p.raw ? '“' + p.raw + '”' : 'Added by hand' })])])
       ]);
+      refreshBadge();
       return r;
     }
 
@@ -339,7 +364,7 @@
       rawList.appendChild(el('div', { class: 'raw-line' }, [
         el('span', { text: ln.replace(/\t/g, '   ') }),
         el('button', { class: 'btn xs', type: 'button', text: '+ Add', onclick: function (e) {
-          var p = { on: true, q: '', u: '', d: ln.replace(/\t/g, ' ').replace(/\s+/g, ' ').trim(), raw: ln.replace(/\t/g, ' '), sure: true };
+          var p = { on: true, q: '', u: '', cc: '', d: ln.replace(/\t/g, ' ').replace(/\s+/g, ' ').trim(), raw: ln.replace(/\t/g, ' '), sure: true };
           picks.push(p); listSure.appendChild(pickRow(p)); refreshCount();
           e.target.disabled = true; e.target.textContent = 'Added';
         } })
@@ -351,10 +376,11 @@
       var chosen = picks.filter(function (p) { return p.on && (p.d || '').trim(); });
       var items = opts.replace ? [] : Swing.cleanItems(sheet);
       chosen.forEach(function (p) {
-        var d = p.d.trim(), u = (p.u || '').trim(), q = String(p.q || '').trim();
+        var d = p.d.trim(), u = (p.u || '').trim(), q = String(p.q || '').trim(), cc = String(p.cc || '').trim();
+        if (!cc) { var hit0 = Swing.matchSage(sage, d, u, true); if (hit0) cc = hit0.cc; }
         var hit = items.filter(function (m) { return (m.d || '').trim().toLowerCase() === d.toLowerCase() && (m.u || '').trim().toLowerCase() === u.toLowerCase(); })[0];
-        if (hit) { var wasSame = Swing.change(hit) === 'same' || !String(hit.q).trim(); hit.cq = q; if (wasSame) hit.q = q; }
-        else items.push({ d: d, u: u, q: q, cq: q });
+        if (hit) { var wasSame = Swing.change(hit) === 'same' || !String(hit.q).trim(); hit.cq = q; if (wasSame) hit.q = q; if (cc) hit.cc = cc; }
+        else items.push({ d: d, u: u, cc: cc, q: q, cq: q });
       });
       if (!items.length) items.push(Swing.newItem());
       sheet.items = items;
@@ -397,7 +423,7 @@
   function cleaned() {
     var d = JSON.parse(JSON.stringify(sheet));
     d.items = Swing.cleanItems(d).map(function (m) {
-      return { d: (m.d || '').trim(), u: (m.u || '').trim(), q: String(m.q == null ? '' : m.q).trim(), cq: String(m.cq == null ? '' : m.cq).trim() };
+      return { d: (m.d || '').trim(), u: (m.u || '').trim(), cc: String(m.cc == null ? '' : m.cc).trim(), q: String(m.q == null ? '' : m.q).trim(), cq: String(m.cq == null ? '' : m.cq).trim() };
     });
     if (!d.items.length) d.items = [Swing.newItem()];
     return d;
@@ -415,7 +441,7 @@
       return Swing.save(t, d);
     }).then(function () {
       sheet = d; meta.updated = d.updated; meta.by = d.by; dirty = false;
-      Swing.rememberCustom(t, d, bank).then(function (b) { bank = b; fillDatalists(); });
+      Swing.rememberCustom(t, d, bank, sage).then(function (b) { bank = b; fillDatalists(); });
       setStatus('Saved. Attaching PDF…');
       return attachCurrent();
     }).then(function () {
@@ -435,7 +461,7 @@
   function attachCurrent() {
     descWarning = '';
     var src = cleaned(); src.updated = sheet.updated; src.by = sheet.by;
-    var blob = Swing.buildPdf(src, { when: sheet.updated, by: sheet.by }).output('blob');
+    var blob = Swing.buildPdf(src, { when: sheet.updated, by: sheet.by, sage: sage }).output('blob');
     return Swing.attachPdf(t, blob, Swing.fileName(sheet), sheet.pdfId).then(function (att) {
       sheet.pdfId = att.id;
       var store = cleaned(); store.updated = sheet.updated; store.by = sheet.by; store.ts = sheet.ts; store.pdfId = sheet.pdfId;
@@ -468,7 +494,7 @@
     t.closeModal();
   });
   document.getElementById('previewBtn').addEventListener('click', function () {
-    var url = Swing.buildPdf(cleaned(), { when: whenStr() + ' (preview, not saved)' }).output('bloburl');
+    var url = Swing.buildPdf(cleaned(), { when: whenStr() + ' (preview, not saved)', sage: sage }).output('bloburl');
     window.open(url, '_blank');
   });
   window.addEventListener('beforeunload', function (e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
@@ -479,11 +505,13 @@
     t.card('name', 'address', 'locationName'),
     Swing.cardFields(t).catch(function () { return {}; }),
     Swing.loadBank(t),
-    Swing.isAuthorized(t)
+    Swing.isAuthorized(t),
+    Swing.loadSage()
   ]).then(function (r) {
     var saved = r[0], card = r[1], f = r[2] || {};
     bank = r[3] || bank;
     meta.needsAuth = !r[4];
+    sage = r[5];
     var p = Swing.parseCardName(card.name);
     if (saved) {
       sheet = saved;

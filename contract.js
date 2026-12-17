@@ -31,14 +31,14 @@
     var frac = s.match(/^(\d+)\/(\d+)$/); if (frac) return Number(frac[1]) / Number(frac[2]);
     return Number(s);
   }
-  function tidyQty(s) { return String(s || '').replace(/,/g, '').replace(/\s+/g, ' ').trim(); }
+  function tidyQty(s) { return String(s || '').replace(/,/g, '').replace(/\s+/g, ' ').trim().replace(/^(\d+)\.0+$/, '$1').replace(/^(\d+\.\d*?)0+$/, '$1'); }
   function tidyDesc(s) {
     s = String(s || '').replace(/\s+/g, ' ').replace(/^[\s\-\u2013\u2014:;,.\u2022*\u00B7|]+|[\s\-\u2013\u2014:;,.|(]+$/g, '').replace(/^of\s+/i, '').trim();
     s = s.replace(/\(\s*\)$/, '').trim();
     return s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
   }
 
-  var PRICE = /\$\s?[\d,]+(?:\.\d{1,2})?|\b[\d,]+\.\d{2}\b(?=\s*(?:$|\t|\/|ea|each|per))/gi;
+  var PRICE = /\$\s?[\d,]+(?:\.\d{1,2})?/g;
   var ADDRESS = /^\d+\s+[A-Za-z0-9.' ]+\b(drive|dr|road|rd|street|st|avenue|ave|lane|ln|court|ct|boulevard|blvd|way|place|pl|terrace|ter|circle|cir|parkway|pkwy|trail|trl|highway|hwy)\.?$/i;
   var PHONE = /\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}/;
   var DATE = /\b\d{1,2}\/\d{1,2}\/\d{2,4}\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}\b/i;
@@ -83,14 +83,20 @@
       var cells = raw.split(/\t+/).map(function (c) { return c.replace(PRICE, '').replace(/\s+/g, ' ').trim(); })
         .filter(function (c) { return c && !/^[\s$.,\-\u2013]*$/.test(c); });
       if (cells.length >= 2) {
-        var q = '', u = '', d = '';
+        var q = '', u = '', d = '', texts = [];
         cells.forEach(function (c) {
           var m;
           if (!q && (m = c.match(qtyUnit))) { q = m[1]; u = unitOf(idx, m[2]); return; }
           if (!q && qtyOnly.test(c)) { q = c; return; }
           if (!u && unitOnly.test(c)) { u = unitOf(idx, c); return; }
-          if (/[a-z]/i.test(c) && c.length > d.length) d = c;
+          if (/[a-z]/i.test(c)) texts.push(c);
         });
+        texts.forEach(function (c) { if (c.length > d.length) d = c; });
+        // Contract tables: Qty | Material | Unit. A short last word that isn't a known unit is still the unit (kept as written).
+        if (q && !u && texts.length >= 2) {
+          var last = texts[texts.length - 1];
+          if (last !== d && last.length <= 14 && last.split(' ').length <= 2) { u = unitOf(idx, last) || last; texts.pop(); d = ''; texts.forEach(function (c) { if (c.length > d.length) d = c; }); }
+        }
         if (q && d && !reA.test(d) && !reB.test(d)) { if (add(q, u, d, flat, !!u)) return; }
       }
 
@@ -112,6 +118,8 @@
     });
     return out;
   };
+
+  C.unitOf = function (cfg, w) { return unitOf(unitIndex(cfg), w); };
 
   /* ---------- reading the PDF (pdf.js) into lines ---------- */
   C.linesFromTextContent = function (items) {

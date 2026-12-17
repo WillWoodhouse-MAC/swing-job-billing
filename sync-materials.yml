@@ -1,0 +1,28 @@
+name: Sync materials from Coda
+on:
+  schedule:
+    - cron: '17 * * * *'     # every hour
+  workflow_dispatch: {}      # "Run workflow" button
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Read the Sage Material List
+        env:
+          CODA_API_TOKEN: ${{ secrets.CODA_API_TOKEN }}
+        run: node scripts/sync-materials.mjs
+      - name: Save it if it changed
+        run: |
+          if [ -n "$(git status --porcelain materials.json)" ]; then
+            git config user.name "materials-sync"
+            git config user.email "actions@users.noreply.github.com"
+            git add materials.json
+            git commit -m "Update materials from Coda"
+            git push
+          fi

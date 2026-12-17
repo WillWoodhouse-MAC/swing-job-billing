@@ -1,6 +1,6 @@
 # Swing Job Billing – Trello Power-Up: Setup Guide
 
-Adds a **Swing Job Billing** sheet to swing job cards. When the sheet is opened, it reads the **contract PDF attached to the card** and preloads its materials (quantity, unit, material). The manager changes **Billed** to what was actually used, then clicks **Save & Update PDF**. The sheet is saved on the card and a billing PDF is attached, replacing the previous one. Lines that differ from the contract are highlighted for the office.
+Adds a **Swing Job Billing** sheet to swing job cards. When the sheet is opened, it reads the **contract PDF attached to that card** and preloads its materials. Each material is matched to the **Sage Material List in Coda**, so the sheet shows the Sage name, unit and cost code. The manager changes **Billed** to what was actually used, then clicks **Save & Update PDF**. The sheet is saved on the card and a billing PDF is attached, replacing the previous one. Lines that differ from the contract are highlighted for the office.
 
 It is a separate Power-Up from the Planter Design Sheet, with its own repository and API key, so the two never interfere. It costs nothing to run.
 
@@ -32,6 +32,18 @@ It is a separate Power-Up from the Planter Design Sheet, with its own repository
 3. On GitHub, open `config.js` → pencil icon → replace `PASTE_YOUR_TRELLO_API_KEY_HERE` with the key → **Commit changes**.
    The Secret is not used and should not be shared. Ignore the OAuth 2.0 page.
 
+## Part 3b – Connect the Sage Material List (Coda)
+
+A scheduled job in the repository copies the Sage Material List from Coda into `materials.json` every hour. The Coda token is kept as a hidden GitHub secret and never appears on the public site.
+
+1. **Get a Coda token.** In Coda (Superhuman Docs): Account settings → API settings → **Generate API token**. Name it `Swing Job Billing`, choose **Read only**, and restrict it to the **MWA Material Management** doc. Copy the token.
+2. **Store it in GitHub.** In the `swing-job-billing` repository: **Settings → Secrets and variables → Actions → New repository secret**. Name: `CODA_API_TOKEN`. Secret: paste the token. **Add secret**.
+3. **Check the workflow file is there.** The repository needs `.github/workflows/sync-materials.yml`. Folders starting with a dot are sometimes skipped when dragging files in. If it's missing: **Add file → Create new file**, type `.github/workflows/sync-materials.yml` as the name, paste the contents of that file from the zip, and **Commit changes**.
+4. **Run it once.** **Actions** tab → **Sync materials from Coda** → **Run workflow**. After about a minute it shows a green check, and `materials.json` appears in the repository. A red X means the token or table name is wrong; click the run to see why.
+5. From then on it runs every hour. Changes made in Coda reach the sheets within the hour; to update sooner, click **Run workflow** again.
+
+The script reads the table **Sage Material List** in the doc `h16qsKYD7b` and the columns **Display Name**, **Unit**, **Cost code** and **Part number**. If a column is renamed in Coda, change the matching name at the top of `scripts/sync-materials.mjs`.
+
 ## Part 4 – Turn it on for your boards
 
 On each board swing job cards visit: **Power-Ups → Add Power-Ups → Custom → Swing Job Billing → Add**.
@@ -54,6 +66,8 @@ On each board swing job cards visit: **Power-Ups → Add Power-Ups → Custom �
 
 - It uses the newest PDF on the card that is not a billing or planter PDF. If there are several, a dropdown lets you pick.
 - The text is read in the browser (pdf.js). Lines such as `18 yd bark`, `Promix 1 bag`, `Install 3 yards grade 9`, or table rows like `Hardwood Mulch | 6 | Cu Yd | $45.00` become materials. Prices are ignored.
+- Each line is matched to the Sage Material List by name, using the unit to tell apart materials with the same name (Debris Removal by Cu/yd or Semi Ld.). A match takes Sage's name, unit and cost code and shows a green **Sage · 2300** tag.
+- A line that doesn't match shows **Not in Sage list**. It stays highlighted on the sheet and the PDF until it's renamed to a Sage material (pick from the suggestions; the unit and cost code then fill in).
 - Lines with a number but no unit (`12 Boxwood`) are offered under **Might be materials**, unticked.
 - Totals, tax, deposits, dates, phone numbers and addresses are skipped (`config.js` → `ignoreWords`).
 - If your contracts use a unit word that isn't recognized, add it under `unitWords` in `config.js`.
@@ -67,6 +81,7 @@ On each board swing job cards visit: **Power-Ups → Add Power-Ups → Custom �
 | No "Swing Job Billing" section on a card | The card's Cost Code isn't in the list, the Power-Up isn't added to that board, or Card back section is off. |
 | "Could not read the contract … (401)" | Click Allow again; check the API key and allowed origin. |
 | Contract found but nothing ticked | Open **Show all contract text** and add lines with **+ Add**. Send a sample contract to have the matching tuned. |
+| Sheet says "Sage material list not loaded yet" | Run the workflow in Part 3b and check `materials.json` exists in the repository. |
 | A change on GitHub isn't showing | Wait 2 minutes, press Ctrl + F5 in Trello, reopen the card. |
 
 ## Files
@@ -77,6 +92,8 @@ On each board swing job cards visit: **Power-Ups → Add Power-Ups → Custom �
 | `section.html` | The Open / Create Billing Sheet button on the card |
 | `billing.html` | The full-screen billing editor and contract import |
 | `contract.js` | Reads the contract PDF and picks out material lines |
+| `materials.json` | Copy of the Sage Material List; written by the hourly job, don't edit by hand |
+| `scripts/sync-materials.mjs`, `.github/workflows/sync-materials.yml` | The hourly job that copies the list from Coda |
 | `shared.js` | Saving, PDF layout, attaching and replacing the PDF, description link, shared lists |
 | `standalone.js` | Lets the editor run from the phone link outside Trello |
 | `config.js` | API key, cost codes, units, unit words, ignored words |

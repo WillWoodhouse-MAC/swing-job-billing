@@ -9,7 +9,46 @@
   var P = {};
 
   /* item: d = material, u = unit, q = quantity used (billed), cq = quantity on the contract ('' if added by hand) */
-  P.newItem = function () { return { d: '', u: '', q: '', cq: '' }; };
+  /* cc = cost code (from the Sage Material List when the material is on it) */
+  P.newItem = function () { return { d: '', u: '', cc: '', q: '', cq: '' }; };
+
+  /* ---------- Sage Material List (materials.json, copied from Coda every hour) ---------- */
+  P.loadSage = function () {
+    var url = new URL('./materials.json', window.location.href).href + '?t=' + Math.floor(Date.now() / 600000);
+    return fetch(url, { cache: 'no-cache' }).then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { return j && j.items && j.items.length ? j : null; }).catch(function () { return null; });
+  };
+  function nameKey(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+  function unitKey(u) {
+    var c = window.SwingContract ? SwingContract.unitOf(CFG, u) : '';
+    return c ? c.toLowerCase() : String(u || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  }
+  function tokens(s) { return nameKey(s).split(' ').filter(function (w) { return w.length > 1 || /\d/.test(w); }); }
+  function similarity(a, b) {
+    var A = tokens(a), B = tokens(b); if (!A.length || !B.length) return 0;
+    var hit = A.filter(function (w) { return B.indexOf(w) >= 0; }).length;
+    return hit / Math.max(A.length, B.length);
+  }
+  /* Best Sage row for a material name and unit, or null. exact = only an exact name match. */
+  P.matchSage = function (sage, d, u, exact) {
+    if (!sage || !d) return null;
+    var k = nameKey(d), uk = u ? unitKey(u) : '';
+    var same = sage.items.filter(function (r) { return nameKey(r.name) === k; });
+    if (same.length) return same.filter(function (r) { return uk && unitKey(r.unit) === uk; })[0] || (same.length === 1 || !uk ? same[0] : null) || same[0];
+    if (exact) return null;
+    var best = null, score = 0;
+    sage.items.forEach(function (r) {
+      var sc = similarity(d, r.name) + (uk && unitKey(r.unit) === uk ? 0.15 : 0);
+      if (sc > score) { score = sc; best = r; }
+    });
+    return score >= 0.75 ? best : null;
+  };
+  /* Is this line's material on the Sage list as written? */
+  P.inSage = function (sage, m) {
+    if (!sage || !(m.d || '').trim()) return true;
+    var k = nameKey(m.d);
+    return sage.items.some(function (r) { return nameKey(r.name) === k; });
+  };
   P.emptySheet = function () {
     return { v: 1, customer: '', address: '', city: '', job: '', service: '', costCode: '', foreman: '', year: '',
              notes: '', contract: null, items: [P.newItem()] };
@@ -109,18 +148,22 @@
       .then(function (s) { var b = P.decode(s) || emptyBank(); b.mats = b.mats || []; b.units = b.units || []; return b; })
       .catch(function () { return emptyBank(); });
   };
-  P.allMaterials = function (bank) { return uniq((CFG.materials || []).concat((bank && bank.mats) || [])); };
-  P.allUnits = function (bank) { return uniq((CFG.units || []).concat((bank && bank.units) || [])); };
+  P.allMaterials = function (bank, sage) {
+    return uniq((sage ? sage.items.map(function (r) { return r.name; }) : []).concat(CFG.materials || [], (bank && bank.mats) || []));
+  };
+  P.allUnits = function (bank, sage) {
+    return uniq((sage ? sage.items.map(function (r) { return r.unit; }) : []).concat(CFG.units || [], (bank && bank.units) || []));
+  };
   function uniq(list) {
     var seen = {}, out = [];
     list.forEach(function (u) { var k = String(u).trim().toLowerCase(); if (k && !seen[k]) { seen[k] = 1; out.push(String(u).trim()); } });
     return out;
   }
-  P.rememberCustom = function (t, sheet, bank) {
+  P.rememberCustom = function (t, sheet, bank, sage) {
     bank = JSON.parse(JSON.stringify(bank || emptyBank()));
     var changed = false;
     function has(list, v) { v = v.toLowerCase(); return list.some(function (x) { return String(x).toLowerCase() === v; }); }
-    var known = P.allMaterials(bank), units = P.allUnits(bank);
+    var known = P.allMaterials(bank, sage), units = P.allUnits(bank, sage);
     P.cleanItems(sheet).forEach(function (m) {
       var d = (m.d || '').trim(), u = (m.u || '').trim();
       if (d && !has(known, d)) { bank.mats.push(d); known.push(d); changed = true; }
@@ -206,7 +249,7 @@
     color(MUTED);
     var line2 = [d.job ? 'Job #' + d.job : '', d.service].filter(Boolean).join('   \u00B7   ');
     if (line2) { wrap(line2, leftW).forEach(function (ln) { doc.text(ln, M, ly); ly += 15; }); }
-    var line3 = [d.costCode ? 'Cost code ' + d.costCode : '', d.foreman ? 'Foreman: ' + d.foreman : ''].filter(Boolean).join('   \u00B7   ');
+    var line3 = [d.costCode ? 'Job cost code ' + d.costCode : '', d.foreman ? 'Foreman: ' + d.foreman : ''].filter(Boolean).join('   \u00B7   ');
     if (line3) { doc.text(wrap(line3, leftW)[0], M, ly); ly += 15; }
 
     stats.forEach(function (s, i) {
@@ -239,7 +282,7 @@
     }
 
     /* ---- materials table: Material | Unit | Contract | Billed ---- */
-    var BQ = R - 8, CQ = R - 78, UX = R - 190, DW = UX - M - 20, ROW = 20;
+    var BQ = R - 8, CQ = R - 74, CCX = R - 176, UX = R - 252, DW = UX - M - 16, ROW = 20, sage = meta && meta.sage;
     function head(cont) {
       font('bold', 10); color(GREEN);
       doc.text('MATERIALS TO BILL' + (cont ? '  (CONTINUED)' : ''), M, y + 10, { charSpace: 0.8 });
@@ -247,6 +290,7 @@
       font('bold', 7.5); color(MUTED);
       doc.text('MATERIAL', M + 8, y + 11, { charSpace: 0.6 });
       doc.text('UNIT', UX, y + 11, { charSpace: 0.6 });
+      doc.text('COST CODE', CCX, y + 11, { charSpace: 0.6 });
       doc.text('CONTRACT', CQ, y + 11, { align: 'right', charSpace: 0.6 });
       doc.text('BILLED', BQ, y + 11, { align: 'right', charSpace: 0.6 });
       y += 16;
@@ -257,14 +301,16 @@
     items.forEach(function (m, k) {
       var ch = P.change(m);
       var note = ch === 'added' ? 'Not on contract' : ch === 'removed' ? 'Not used' : ch === 'more' ? 'More than contract' : ch === 'less' ? 'Less than contract' : '';
+      if (!P.inSage(sage, m)) note = (note ? note + '  \u00B7  ' : '') + 'Not in Sage list';
       var dl = wrap(m.d || '(no name)', DW);
       var rh = Math.max(ROW, 8 + dl.length * 13 + (note ? 11 : 0));
       if (y + rh > BOTTOM) { newPage(); head(true); }
-      if (ch !== 'same') { fill(AMBER_BG); doc.rect(M, y, CW, rh, 'F'); }
+      if (ch !== 'same' || !P.inSage(sage, m)) { fill(AMBER_BG); doc.rect(M, y, CW, rh, 'F'); }
       else if (k % 2 === 0) { fill(SOFT); doc.rect(M, y, CW, rh, 'F'); }
       font('normal', 11); color(INK); dl.forEach(function (ln, j) { doc.text(ln, M + 8, y + 14 + j * 13); });
       if (note) { font('bold', 7.5); color(AMBER); doc.text(note.toUpperCase(), M + 8, y + 14 + dl.length * 13 - 1, { charSpace: 0.4 }); }
-      font('normal', 10.5); color(MUTED); doc.text(wrap(m.u || '', CQ - UX - 50)[0] || '', UX, y + 14);
+      font('normal', 10.5); color(MUTED); doc.text(wrap(m.u || '', CCX - UX - 8)[0] || '', UX, y + 14);
+      doc.text(String(m.cc || ''), CCX, y + 14);
       doc.text(isNaN(P.num(m.cq)) ? '\u2014' : String(m.cq), CQ, y + 14, { align: 'right' });
       font('bold', 11); color(ch === 'same' ? INK : AMBER); doc.text(String(m.q === '' || m.q == null ? '\u2014' : m.q), BQ, y + 14, { align: 'right' });
       y += rh;

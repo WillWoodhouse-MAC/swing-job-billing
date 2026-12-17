@@ -232,7 +232,8 @@ body.needs-signin .bottombar, body.needs-signin .controls { display: none; }
 .pdf-chip { flex: none; font-size: 10px; font-weight: 800; letter-spacing: .05em; color: #fff; background: #b8432f; border-radius: 4px; padding: 2px 5px; }
 
 /* billing table: Material | Unit | Contract | Billed | × */
-.bill-grid { grid-template-columns: 1fr 112px 70px 124px 28px; }
+.bill-grid { grid-template-columns: 1fr 104px 84px 64px 124px 28px; }
+.bill-grid .cc { margin-left: -8px; font-variant-numeric: tabular-nums; }
 .bill-grid .m-name { display: flex; flex-direction: column; align-items: stretch; min-width: 0; }
 .bill-grid .m-name .cell { font-weight: 600; margin-left: -8px; }
 .bill-grid .flag { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #8a5c00; padding-left: 1px; }
@@ -278,10 +279,10 @@ body.modal-open { overflow: hidden; }
 
 @media (max-width: 600px) {
   .tr.th.bill-grid { display: none; }
-  .bill-grid { grid-template-columns: 1fr auto 28px; grid-template-areas: "name name x" "unit unit unit" "cq qty qty"; row-gap: 4px; padding-top: 10px; padding-bottom: 10px; }
+  .bill-grid { grid-template-columns: 1fr auto 28px; grid-template-areas: "name name x" "unit cc cc" "cq qty qty"; row-gap: 4px; padding-top: 10px; padding-bottom: 10px; }
   .contract-file { flex-basis: 100%; }
   .contract-file span:last-child { white-space: normal; }
-  .bill-grid .m-name { grid-area: name; } .bill-grid .m-unit { grid-area: unit; } .bill-grid .m-cq { grid-area: cq; text-align: left; align-self: center; }
+  .bill-grid .m-name { grid-area: name; } .bill-grid .m-unit { grid-area: unit; } .bill-grid .m-cc { grid-area: cc; } .bill-grid .cc { width: 100px; } .bill-grid .m-cq { grid-area: cq; text-align: left; align-self: center; }
   .bill-grid .m-qty { grid-area: qty; justify-content: flex-end; } .bill-grid .x { grid-area: x; justify-self: end; }
   .bill-grid .lbl { display: inline; font-size: 12px; color: var(--muted); }
   .bill-grid .unit { width: 140px; font-size: 14px; }
@@ -290,3 +291,8 @@ body.modal-open { overflow: hidden; }
   .pick { grid-template-columns: 22px 56px 1fr; }
   .pick .pick-d { grid-column: 2 / -1; }
 }
+
+.badge { display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: .03em; border-radius: 4px; padding: 1px 6px; margin-right: 6px; }
+.badge:empty { display: none; }
+.badge.ok { background: #e6efe3; color: #2f5a33; }
+.badge.no { background: #fbefd0; color: #8a5c00; }
