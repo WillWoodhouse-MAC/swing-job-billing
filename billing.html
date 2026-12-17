@@ -392,8 +392,9 @@
       var target = att.local ? null : sectionFor(att.id);
       var picks = res.found.map(function (f) {
         var hit = Swing.matchSage(sage, f.d, f.u);
+        // Lines that match the Sage list are ticked; anything else starts unticked (when the list is loaded)
         return hit ? { on: true, q: f.q, u: hit.unit, d: hit.name, cc: hit.cc, raw: f.raw, sure: true }
-                   : { on: f.sure, q: f.q, u: f.u, d: f.d, cc: '', raw: f.raw, sure: f.sure };
+                   : { on: sage ? false : f.sure, q: f.q, u: f.u, d: f.d, cc: '', raw: f.raw, sure: sage ? false : f.sure };
       });
       // The same material (name + unit) listed in several parts of one contract is billed as one line, quantities added
       var merged = [], byKey = {};
@@ -430,7 +431,11 @@
         }
         var d = el('input', { class: 'cell strong', value: p.d, list: 'matList', placeholder: 'Material', 'aria-label': 'Material',
           oninput: function () { p.d = d.value; refreshCount(); refreshBadge(); },
-          onchange: function () { var hit = Swing.matchSage(sage, p.d, p.u, true); if (hit) { p.d = hit.name; p.u = hit.unit; p.cc = hit.cc; d.value = hit.name; u.value = hit.unit; } refreshBadge(); } });
+          onchange: function () {
+            var hit = Swing.matchSage(sage, p.d, p.u, true);
+            if (hit) { p.d = hit.name; p.u = hit.unit; p.cc = hit.cc; d.value = hit.name; u.value = hit.unit; if (!p.on) { p.on = true; cb.checked = true; r.classList.remove('off'); refreshCount(); } }
+            refreshBadge();
+          } });
         r = el('div', { class: 'pick' + (p.on ? '' : ' off') }, [
           cb, q, u, el('div', { class: 'pick-d' }, [d, el('div', { class: 'raw' }, [badge,
             p.combined ? el('span', { class: 'badge sum', text: 'Combined ' + p.combined }) : null,
@@ -494,7 +499,8 @@
           sure.length ? el('p', { class: 'small muted', text: 'Ticked lines go on the sheet as their own section. Fix any quantity, unit or name before adding.' })
                       : el('p', { class: 'small muted', text: 'No lines with a clear quantity and unit were found. Tick any below, or add lines from the contract text.' }),
           listSure,
-          maybe.length ? el('h3', { text: 'Might be materials (not ticked)' }) : null,
+          maybe.length ? el('h3', { text: sage ? 'Not in the Sage list (not ticked)' : 'Might be materials (not ticked)' }) : null,
+          maybe.length && sage ? el('p', { class: 'small muted', text: 'Tick a line to bill it anyway, or retype its name to pick the Sage material.' }) : null,
           maybe.length ? listMaybe : null,
           el('details', { class: 'all-text' }, [el('summary', { text: 'Show all contract text (' + res.lines.length + ' lines)' }), rawList])
         ]),
