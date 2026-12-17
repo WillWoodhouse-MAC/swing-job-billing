@@ -7,7 +7,7 @@
  * Use a NEW key for this Power-Up, not the planter one.
  */
 window.SWING_CONFIG = {
-  appKey: 'PASTE_YOUR_TRELLO_API_KEY_HERE',
+  appKey: 'dcae2897731f26b35e36c888664aa9d9',
   appName: 'Swing Job Billing',
 
   // Words of the link written into the card description (opens the sheet on a phone)
