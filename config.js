@@ -9,7 +9,7 @@
 window.SWING_CONFIG = {
   appKey: 'dcae2897731f26b35e36c888664aa9d9',
   appName: 'Swing Job Billing',
-    contractProxy: 'https://swing-contract-relay.midwestarbor.workers.dev',
+    contractProxy: 'https://swing-contract-relay.will-f86.workers.dev',
 
   // Words of the link written into the card description (opens the sheet on a phone)
   phoneLinkText: 'Swing Job Billing Sheet',
