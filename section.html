@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="./style.css">
+  <script src="https://p.trellocdn.com/power-up.min.js" crossorigin="anonymous"></script>
+  <script>window.TrelloPowerUp || document.write('<script src="https://p.trello.com/power-up.min.js"><\/script>');</script>
+  <script src="./config.js"></script>
+  <script src="./lib/lz-string.min.js"></script>
+  <script src="./shared.js"></script>
+</head>
+<body class="in-card">
+<div class="section" id="content"></div>
+<script>
+(function () {
+  var CFG = SWING_CONFIG, el = Swing.el;
+  var t = TrelloPowerUp.iframe({ appKey: CFG.appKey, appName: CFG.appName });
+  var root = document.getElementById('content');
+
+  function openSheet() {
+    return t.modal({ url: t.signUrl('./billing.html'), fullscreen: true, title: 'Swing Job Billing' });
+  }
+
+  /* The card only shows the button; everything else lives in the sheet and the PDF */
+  function draw(d) {
+    root.textContent = '';
+    root.appendChild(el('div', { class: 'actions' }, [
+      el('button', { class: 'btn sm primary', type: 'button', text: d ? 'Open Billing Sheet' : 'Create Billing Sheet', onclick: openSheet })
+    ]));
+  }
+
+  function resize() { t.sizeTo('#content').catch(function () {}); }
+
+  t.render(function () {
+    return Swing.loadBest(t).then(draw).then(resize).catch(function (e) {
+      root.textContent = 'Could not load the billing sheet: ' + ((e && e.message) || e);
+      resize();
+    });
+  });
+})();
+</script>
+</body>
+</html>

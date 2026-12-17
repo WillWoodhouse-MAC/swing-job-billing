@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Swing Job Billing</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="https://p.trellocdn.com/power-up.min.js" crossorigin="anonymous"></script>
+  <script>window.TrelloPowerUp || document.write('<script src="https://p.trello.com/power-up.min.js"><\/script>');</script>
+  <script src="./config.js"></script>
+  <script src="./lib/lz-string.min.js"></script>
+  <script src="./lib/jspdf.umd.min.js"></script>
+  <script src="./lib/pdf.min.js"></script>
+  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './lib/pdf.worker.min.js';</script>
+  <script src="./contract.js"></script>
+  <script src="./shared.js"></script>
+  <script src="./standalone.js"></script>
+</head>
+<body>
+<header class="appbar">
+  <div class="appbar-inner">
+    <div class="who">
+      <div class="title" id="title">Swing Job Billing</div>
+      <div class="addr" id="addr"></div>
+      <div class="jobline" id="jobline"></div>
+    </div>
+    <div class="controls">
+      <nav class="tabs" role="tablist">
+        <button class="tab on" data-view="materials" type="button">Materials <span class="count" id="cMat"></span></button>
+        <button class="tab" data-view="job" type="button">Job Info</button>
+      </nav>
+    </div>
+  </div>
+</header>
+
+<main class="page" id="page"><p class="muted">Loading…</p></main>
+
+<footer class="bottombar">
+  <div class="bottombar-inner">
+    <div class="summary">
+      <span id="summary"></span>
+      <span class="status" id="status"></span>
+    </div>
+    <button class="btn ghost-sm" id="previewBtn" type="button">Preview</button>
+    <button class="btn ghost-sm" id="closeBtn" type="button">Close</button>
+    <button class="btn primary" id="saveBtn" type="button">Save &amp; Update PDF</button>
+  </div>
+</footer>
+
+<datalist id="matList"></datalist>
+<datalist id="unitList"></datalist>
+
+<script>
+(function () {
+  var CFG = SWING_CONFIG, el = Swing.el;
+  var t = TrelloPowerUp.iframe({ appKey: CFG.appKey, appName: CFG.appName });
+  var page = document.getElementById('page');
+  var statusEl = document.getElementById('status');
+  var sheet = null, meta = {}, bank = { mats: [], units: [] }, dirty = false, view = 'materials';
+  var contract = { files: null, chosen: '', busy: false, msg: '', err: false };
+
+  /* ---------- helpers ---------- */
+  function setStatus(msg, kind) { statusEl.textContent = msg || ''; statusEl.className = 'status' + (kind ? ' ' + kind : ''); }
+  function touch() { dirty = true; refreshChrome(); setStatus('Unsaved changes'); }
+
+  function bind(n, obj, key, after) {
+    n.value = obj[key] == null ? '' : obj[key];
+    n.addEventListener('input', function () { obj[key] = n.value; touch(); if (after) after(); });
+    return n;
+  }
+  function input(obj, key, attrs, after) { return bind(el('input', attrs || {}), obj, key, after); }
+  function area(obj, key, attrs) { return bind(el('textarea', attrs || {}), obj, key); }
+  function stepper(obj, key, label, after) {
+    var box = el('input', { inputmode: 'decimal', placeholder: '–', 'aria-label': label });
+    bind(box, obj, key, after);
+    function step(d) {
+      var n = Swing.num(obj[key]); if (isNaN(n)) n = 0;
+      n = Math.max(0, n + d); obj[key] = String(Swing.fmt(n)); box.value = obj[key]; touch(); if (after) after();
+    }
+    return el('div', { class: 'stepper sm' }, [
+      el('button', { type: 'button', 'aria-label': 'Less ' + label, text: '−', onclick: function () { step(-1); } }),
+      box,
+      el('button', { type: 'button', 'aria-label': 'More ' + label, text: '+', onclick: function () { step(1); } })
+    ]);
+  }
+  /* Unit: dropdown of known units, or "Custom…" to type any unit */
+  function unitSelect(m) {
+    var wrap = el('div', { class: 'unit-wrap' });
+    function showSelect() {
+      wrap.textContent = '';
+      var s = el('select', { class: 'cell unit', 'aria-label': 'Unit' });
+      s.appendChild(el('option', { value: '', text: 'Unit' }));
+      Swing.allUnits(bank).forEach(function (o) { s.appendChild(el('option', { value: o, text: o })); });
+      s.appendChild(el('option', { value: '__custom', text: 'Custom…' }));
+      s.value = m.u || '';
+      s.classList.toggle('blank', !m.u);
+      s.addEventListener('change', function () {
+        if (s.value === '__custom') { m.u = ''; touch(); showInput(true); return; }
+        m.u = s.value; s.classList.toggle('blank', !m.u); touch();
+      });
+      wrap.appendChild(s);
+    }
+    function showInput(focus) {
+      wrap.textContent = '';
+      var i = input(m, 'u', { class: 'cell unit custom-unit', placeholder: 'Type unit', 'aria-label': 'Custom unit' });
+      i.addEventListener('blur', function () { if (!m.u || Swing.allUnits(bank).indexOf(m.u) >= 0) showSelect(); });
+      wrap.appendChild(i);
+      if (focus) setTimeout(function () { i.focus(); }, 0);
+    }
+    if (m.u && Swing.allUnits(bank).indexOf(m.u) < 0) showInput(false); else showSelect();
+    return wrap;
+  }
+  function field(label, control, cls) {
+    return el('div', { class: 'field' + (cls ? ' ' + cls : '') }, [el('label', { text: label }), control]);
+  }
+  function plural(n, word) { return n + ' ' + word + (String(n) === '1' ? '' : 's'); }
+  function whenStr() {
+    return new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+
+  /* ---------- header + bottom bar ---------- */
+  function refreshChrome() {
+    if (!sheet) return;
+    document.getElementById('title').textContent = sheet.customer || 'New customer';
+    document.getElementById('addr').textContent = [sheet.address, sheet.city].filter(Boolean).join(', ') || 'No address yet';
+    document.getElementById('jobline').textContent = [sheet.job ? 'Job #' + sheet.job : '', sheet.service, sheet.costCode ? 'Cost code ' + sheet.costCode : ''].filter(Boolean).join(' · ');
+    var st = Swing.stats(sheet);
+    document.getElementById('cMat').textContent = st.items;
+    var sm = document.getElementById('summary'); sm.textContent = '';
+    [[String(st.items), st.items === 1 ? ' material' : ' materials'], [String(st.fromContract), ' on contract'], [String(st.changed), ' changed']]
+      .forEach(function (p, i) {
+        if (i) sm.appendChild(el('span', { class: 'dot', text: '·' }));
+        sm.appendChild(el('span', { class: 'seg-i' + (i === 2 && st.changed ? ' warn' : '') }, [el('b', { text: p[0] }), p[1]]));
+      });
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (c) {
+    c.addEventListener('click', function () { view = c.getAttribute('data-view'); render(); window.scrollTo(0, 0); });
+  });
+
+  function fillDatalists() {
+    var ml = document.getElementById('matList'); ml.textContent = '';
+    Swing.allMaterials(bank).forEach(function (m) { ml.appendChild(el('option', { value: m })); });
+    var ul = document.getElementById('unitList'); ul.textContent = '';
+    Swing.allUnits(bank).forEach(function (u) { ul.appendChild(el('option', { value: u })); });
+  }
+
+  /* ---------- views ---------- */
+  function render() {
+    Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (c) {
+      c.classList.toggle('on', c.getAttribute('data-view') === view);
+    });
+    page.textContent = '';
+    if (meta.needsAuth) {
+      page.appendChild(el('div', { class: 'notice' }, [
+        el('span', { text: 'One-time step: allow this Power-Up to read the contract and attach the billing PDF.' }),
+        el('button', { class: 'btn sm', type: 'button', text: 'Allow', onclick: doAuthorize })
+      ]));
+    }
+    if (view === 'job') renderJob(); else renderMaterials();
+    refreshChrome();
+  }
+
+  function renderJob() {
+    page.appendChild(el('section', { class: 'panel' }, [
+      el('div', { class: 'panel-head' }, [el('h2', { text: 'Customer' })]),
+      el('div', { class: 'panel-body' }, [
+        el('div', { class: 'grid-2' }, [
+          field('Customer (Last, First)', input(sheet, 'customer', { class: 'box', placeholder: 'Balyasny, Valery' })),
+          field('Job #', input(sheet, 'job', { class: 'box', inputmode: 'numeric' }))
+        ]),
+        field('Street address', input(sheet, 'address', { class: 'box', placeholder: '934 Manor Drive' })),
+        el('div', { class: 'grid-2' }, [
+          field('City, State', input(sheet, 'city', { class: 'box', placeholder: 'Wilmette, IL' })),
+          field('Year', input(sheet, 'year', { class: 'box', inputmode: 'numeric' }))
+        ])
+      ])
+    ]));
+    page.appendChild(el('section', { class: 'panel' }, [
+      el('div', { class: 'panel-head' }, [el('h2', { text: 'Job' })]),
+      el('div', { class: 'panel-body' }, [
+        field('Service', input(sheet, 'service', { class: 'box', placeholder: 'Spring Gravel Work' })),
+        el('div', { class: 'grid-2' }, [
+          field('Cost code', input(sheet, 'costCode', { class: 'box', inputmode: 'numeric' })),
+          field('Foreman', input(sheet, 'foreman', { class: 'box' }))
+        ]),
+        field('Notes for the office', area(sheet, 'notes', { class: 'box', rows: 3, placeholder: 'e.g. Bill T&M but not to exceed contract' }))
+      ])
+    ]));
+  }
+
+  /* ----- contract panel ----- */
+  function renderContract() {
+    var body = el('div', { class: 'panel-body contract-body' });
+    var files = contract.files;
+    if (meta.needsAuth) {
+      body.appendChild(el('p', { class: 'muted small', text: 'Click Allow above so the sheet can read the contract PDF on this card.' }));
+    } else if (files === null) {
+      body.appendChild(el('p', { class: 'muted small', text: 'Looking for the contract on this card…' }));
+    } else if (!files.length) {
+      body.appendChild(el('p', { class: 'muted small', text: 'No contract PDF on this card yet. Attach the contract to the card, then look again.' }));
+      body.appendChild(el('button', { class: 'btn sm', type: 'button', text: 'Look again', onclick: findContracts }));
+    } else {
+      if (!contract.chosen || !files.some(function (f) { return f.id === contract.chosen; })) contract.chosen = files[0].id;
+      var row = el('div', { class: 'contract-row' });
+      if (files.length > 1) {
+        var s = el('select', { class: 'box', 'aria-label': 'Contract file' });
+        files.forEach(function (f) { s.appendChild(el('option', { value: f.id, text: f.name || f.fileName })); });
+        s.value = contract.chosen;
+        s.addEventListener('change', function () { contract.chosen = s.value; });
+        row.appendChild(s);
+      } else {
+        row.appendChild(el('div', { class: 'contract-file' }, [el('span', { class: 'pdf-chip', text: 'PDF' }), el('span', { text: files[0].name || files[0].fileName })]));
+      }
+      var loaded = sheet.contract && sheet.contract.id;
+      row.appendChild(el('button', { class: 'btn sm primary', type: 'button', disabled: contract.busy,
+        text: contract.busy ? 'Reading…' : (loaded ? 'Reload from Contract' : 'Load Materials from Contract'),
+        onclick: function () { importContract(files.filter(function (f) { return f.id === contract.chosen; })[0]); } }));
+      body.appendChild(row);
+      if (loaded) body.appendChild(el('p', { class: 'muted small', text: 'Loaded from ' + sheet.contract.name + (sheet.contract.at ? ' on ' + sheet.contract.at : '') + '.' }));
+    }
+    if (contract.msg) body.appendChild(el('p', { class: 'small ' + (contract.err ? 'err-text' : 'muted'), text: contract.msg }));
+    page.appendChild(el('section', { class: 'panel' }, [
+      el('div', { class: 'panel-head' }, [el('h2', { text: 'Contract' }), el('span', { class: 'muted small', text: 'Preloads the materials' })]),
+      body
+    ]));
+  }
+
+  /* ----- materials table ----- */
+  function renderMaterials() {
+    renderContract();
+    var rows = el('div', { class: 'mat-rows' });
+    function rowClass(m) { var c = Swing.change(m); return 'tr bill-grid' + (c !== 'same' ? ' changed' : ''); }
+    function itemRow(m) {
+      var row;
+      var flag = el('span', { class: 'flag' });
+      function refreshFlag() {
+        var c = Swing.change(m);
+        row.className = rowClass(m);
+        flag.textContent = c === 'added' ? 'Not on contract' : c === 'removed' ? 'Not used' : c === 'more' ? 'More than contract' : c === 'less' ? 'Less than contract' : '';
+      }
+      var name = input(m, 'd', { class: 'cell name', list: 'matList', placeholder: 'Material', 'aria-label': 'Material' });
+      name.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addBtn.click(); } });
+      row = el('div', { class: rowClass(m) }, [
+        el('div', { class: 'm-name' }, [name, flag]),
+        el('div', { class: 'm-unit' }, [unitSelect(m)]),
+        el('div', { class: 'm-cq num', title: 'Quantity on the contract' }, [
+          el('span', { class: 'lbl', text: 'Contract ' }), el('b', { text: isNaN(Swing.num(m.cq)) ? '—' : String(m.cq) })
+        ]),
+        el('div', { class: 'm-qty' }, [el('span', { class: 'lbl', text: 'Billed' }), stepper(m, 'q', 'billed quantity', refreshFlag)]),
+        el('button', { class: 'x', type: 'button', 'aria-label': 'Remove material', title: 'Remove', text: '×', onclick: function () {
+          sheet.items.splice(sheet.items.indexOf(m), 1); row.remove(); touch();
+          if (!sheet.items.length) { var nm = Swing.newItem(); sheet.items.push(nm); itemRow(nm); }
+        } })
+      ]);
+      rows.appendChild(row);
+      refreshFlag();
+      return row;
+    }
+    sheet.items.forEach(itemRow);
+    var addBtn = el('button', { class: 'add-mat', type: 'button', text: '+  Add Material', onclick: function () {
+      var prev = sheet.items[sheet.items.length - 1];
+      if (prev && !prev.d && !String(prev.q || '').trim() && sheet.items.length === 1 && isNaN(Swing.num(prev.cq))) {
+        sheet.items.pop(); if (rows.lastChild) rows.removeChild(rows.lastChild);
+      }
+      var m = Swing.newItem(); sheet.items.push(m); touch();
+      itemRow(m).querySelector('.name').focus();
+    } });
+    page.appendChild(el('section', { class: 'panel' }, [
+      el('div', { class: 'panel-head' }, [el('h2', { text: 'Materials to Bill' }), el('span', { class: 'muted small', text: 'Change Billed to what was actually used' })]),
+      el('div', { class: 'table' }, [
+        el('div', { class: 'tr th bill-grid' }, [el('span', { text: 'Material' }), el('span', { text: 'Unit' }), el('span', { class: 'r', text: 'Contract' }), el('span', { class: 'c', text: 'Billed' }), el('span')]),
+        rows
+      ]),
+      el('div', { class: 'loc-foot' }, [addBtn])
+    ]));
+  }
+
+  /* ---------- contract import ---------- */
+  function findContracts() {
+    contract.files = null; contract.msg = ''; if (sheet) render();
+    return Swing.contractFiles(t).then(function (files) {
+      contract.files = files; render(); return files;
+    }).catch(function (err) {
+      contract.files = [];
+      if (err && err.code === 'NOT_AUTHORIZED') { meta.needsAuth = true; }
+      else { contract.msg = (err && err.message) || 'Could not look for the contract.'; contract.err = true; }
+      render(); return [];
+    });
+  }
+
+  function importContract(att) {
+    if (!att || contract.busy) return;
+    contract.busy = true; contract.msg = ''; render();
+    Swing.readContract(t, att).then(function (res) {
+      contract.busy = false; render();
+      if (!res.lines.length) {
+        contract.msg = 'That PDF has no readable text (it may be a scan), so the materials need to be added by hand.'; contract.err = true; render();
+        return;
+      }
+      openImport(att, res);
+    }).catch(function (err) {
+      contract.busy = false;
+      if (err && err.code === 'NOT_AUTHORIZED') meta.needsAuth = true;
+      else { contract.msg = 'Could not read the contract: ' + ((err && err.message) || err); contract.err = true; }
+      render();
+    });
+  }
+
+  /* Dialog listing what was found; the manager ticks what goes on the sheet */
+  function openImport(att, res) {
+    var picks = res.found.map(function (f) { return { on: f.sure, q: f.q, u: f.u, d: f.d, raw: f.raw, sure: f.sure }; });
+    var existing = Swing.cleanItems(sheet);
+    var opts = { replace: !existing.length || existing.every(function (m) { return Swing.change(m) === 'same'; }) };
+    var overlay = el('div', { class: 'overlay' });
+    var addBtn;
+
+    function count() { return picks.filter(function (p) { return p.on && (p.d || '').trim(); }).length; }
+    function refreshCount() { addBtn.textContent = 'Add ' + plural(count(), 'material'); addBtn.disabled = !count(); }
+
+    function pickRow(p) {
+      var cb = el('input', { type: 'checkbox', checked: p.on, 'aria-label': 'Include', onchange: function () { p.on = cb.checked; r.classList.toggle('off', !p.on); refreshCount(); } });
+      var q = el('input', { class: 'cell num', value: p.q, inputmode: 'decimal', 'aria-label': 'Quantity', oninput: function () { p.q = q.value; } });
+      var u = el('input', { class: 'cell', value: p.u, list: 'unitList', placeholder: 'Unit', 'aria-label': 'Unit', oninput: function () { p.u = u.value; } });
+      var d = el('input', { class: 'cell strong', value: p.d, placeholder: 'Material', 'aria-label': 'Material', oninput: function () { p.d = d.value; refreshCount(); } });
+      var r = el('div', { class: 'pick' + (p.on ? '' : ' off') }, [
+        cb, q, u, el('div', { class: 'pick-d' }, [d, el('div', { class: 'raw', text: p.raw ? '“' + p.raw + '”' : 'Added by hand' })])
+      ]);
+      return r;
+    }
+
+    var sure = picks.filter(function (p) { return p.sure; }), maybe = picks.filter(function (p) { return !p.sure; });
+    var listSure = el('div', { class: 'pick-list' }), listMaybe = el('div', { class: 'pick-list' });
+    sure.forEach(function (p) { listSure.appendChild(pickRow(p)); });
+    maybe.forEach(function (p) { listMaybe.appendChild(pickRow(p)); });
+
+    var rawList = el('div', { class: 'raw-lines' });
+    res.lines.forEach(function (ln) {
+      rawList.appendChild(el('div', { class: 'raw-line' }, [
+        el('span', { text: ln.replace(/\t/g, '   ') }),
+        el('button', { class: 'btn xs', type: 'button', text: '+ Add', onclick: function (e) {
+          var p = { on: true, q: '', u: '', d: ln.replace(/\t/g, ' ').replace(/\s+/g, ' ').trim(), raw: ln.replace(/\t/g, ' '), sure: true };
+          picks.push(p); listSure.appendChild(pickRow(p)); refreshCount();
+          e.target.disabled = true; e.target.textContent = 'Added';
+        } })
+      ]));
+    });
+
+    function close() { overlay.remove(); document.body.classList.remove('modal-open'); }
+    function apply() {
+      var chosen = picks.filter(function (p) { return p.on && (p.d || '').trim(); });
+      var items = opts.replace ? [] : Swing.cleanItems(sheet);
+      chosen.forEach(function (p) {
+        var d = p.d.trim(), u = (p.u || '').trim(), q = String(p.q || '').trim();
+        var hit = items.filter(function (m) { return (m.d || '').trim().toLowerCase() === d.toLowerCase() && (m.u || '').trim().toLowerCase() === u.toLowerCase(); })[0];
+        if (hit) { var wasSame = Swing.change(hit) === 'same' || !String(hit.q).trim(); hit.cq = q; if (wasSame) hit.q = q; }
+        else items.push({ d: d, u: u, q: q, cq: q });
+      });
+      if (!items.length) items.push(Swing.newItem());
+      sheet.items = items;
+      sheet.contract = { id: att.id, name: att.name || att.fileName, at: whenStr() };
+      contract.msg = plural(chosen.length, 'material') + ' loaded from the contract. Change Billed to what was used, then save.'; contract.err = false;
+      close(); touch(); render();
+    }
+
+    addBtn = el('button', { class: 'btn primary', type: 'button', onclick: apply });
+    var replaceBox = existing.length ? el('label', { class: 'replace' }, [
+      el('input', { type: 'checkbox', checked: opts.replace, onchange: function (e) { opts.replace = e.target.checked; } }),
+      ' Replace the ' + plural(existing.length, 'material') + ' already on the sheet'
+    ]) : null;
+
+    var dialog = el('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true' }, [
+      el('div', { class: 'dialog-head' }, [
+        el('div', {}, [el('h2', { text: 'Materials in the contract' }), el('div', { class: 'muted small', text: att.name || att.fileName })]),
+        el('button', { class: 'x', type: 'button', 'aria-label': 'Close', text: '×', onclick: close })
+      ]),
+      el('div', { class: 'dialog-body' }, [
+        sure.length ? el('p', { class: 'small muted', text: 'Ticked lines go on the sheet. Fix any quantity, unit or name before adding.' })
+                    : el('p', { class: 'small muted', text: 'No lines with a clear quantity and unit were found. Tick any below, or add lines from the contract text.' }),
+        listSure,
+        maybe.length ? el('h3', { text: 'Might be materials (not ticked)' }) : null,
+        maybe.length ? listMaybe : null,
+        el('details', { class: 'all-text' }, [el('summary', { text: 'Show all contract text (' + res.lines.length + ' lines)' }), rawList])
+      ]),
+      el('div', { class: 'dialog-foot' }, [
+        replaceBox || el('span'),
+        el('div', { class: 'dialog-btns' }, [el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: close }), addBtn])
+      ])
+    ]);
+    overlay.appendChild(dialog);
+    overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
+    document.body.appendChild(overlay); document.body.classList.add('modal-open');
+    refreshCount();
+  }
+
+  /* ---------- save ---------- */
+  function cleaned() {
+    var d = JSON.parse(JSON.stringify(sheet));
+    d.items = Swing.cleanItems(d).map(function (m) {
+      return { d: (m.d || '').trim(), u: (m.u || '').trim(), q: String(m.q == null ? '' : m.q).trim(), cq: String(m.cq == null ? '' : m.cq).trim() };
+    });
+    if (!d.items.length) d.items = [Swing.newItem()];
+    return d;
+  }
+
+  var saving = false, saveBtn = document.getElementById('saveBtn'), descWarning = '';
+  function doSave() {
+    if (saving) return;
+    saving = true; saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
+    setStatus('Saving…');
+    var d = cleaned();
+    t.member('fullName').then(function (m) {
+      d.updated = whenStr(); d.by = (m && m.fullName) || ''; d.ts = Date.now();
+      d.pdfId = sheet.pdfId || '';
+      return Swing.save(t, d);
+    }).then(function () {
+      sheet = d; meta.updated = d.updated; meta.by = d.by; dirty = false;
+      Swing.rememberCustom(t, d, bank).then(function (b) { bank = b; fillDatalists(); });
+      setStatus('Saved. Attaching PDF…');
+      return attachCurrent();
+    }).then(function () {
+      if (descWarning) { setStatus('Saved · PDF attached ✓ · ' + descWarning, 'err'); descWarning = ''; }
+      else setStatus('Saved · PDF attached · card description updated ✓', 'ok');
+      render();
+    }).catch(function (err) {
+      if (err && err.code === 'NOT_AUTHORIZED') {
+        meta.needsAuth = true; render();
+        setStatus('Saved. Tap “Allow” at the top to attach the PDF.', 'err');
+      } else {
+        setStatus((err && err.message) || 'Something went wrong while saving.', 'err');
+      }
+    }).then(function () { saving = false; saveBtn.disabled = false; saveBtn.textContent = 'Save & Update PDF'; });
+  }
+
+  function attachCurrent() {
+    descWarning = '';
+    var src = cleaned(); src.updated = sheet.updated; src.by = sheet.by;
+    var blob = Swing.buildPdf(src, { when: sheet.updated, by: sheet.by }).output('blob');
+    return Swing.attachPdf(t, blob, Swing.fileName(sheet), sheet.pdfId).then(function (att) {
+      sheet.pdfId = att.id;
+      var store = cleaned(); store.updated = sheet.updated; store.by = sheet.by; store.ts = sheet.ts; store.pdfId = sheet.pdfId;
+      return Swing.save(t, store).then(function () {
+        return Swing.updateDescription(t, store).catch(function (e) {
+          if (e && e.code === 'NOT_AUTHORIZED') throw e;
+          descWarning = (e && e.message) || 'Could not update the card description';
+        });
+      });
+    });
+  }
+
+  function doAuthorize() {
+    Swing.authorize(t).then(function () {
+      meta.needsAuth = false; render();
+      return findContracts().then(function (files) {
+        // a brand-new sheet: go straight to the contract
+        if (!sheet.contract && files.length && !Swing.cleanItems(sheet).length) return importContract(files[0]);
+        if (sheet.updated) { setStatus('Connected. Attaching PDF…'); return attachCurrent().then(function () { setStatus('PDF attached to the card ✓', 'ok'); }); }
+        setStatus('Connected.', 'ok');
+      });
+    }).catch(function (err) {
+      setStatus('Not connected: ' + ((err && err.message) || 'authorization was cancelled'), 'err');
+    });
+  }
+
+  saveBtn.addEventListener('click', doSave);
+  document.getElementById('closeBtn').addEventListener('click', function () {
+    if (dirty && !window.confirm('Close without saving your changes?')) return;
+    t.closeModal();
+  });
+  document.getElementById('previewBtn').addEventListener('click', function () {
+    var url = Swing.buildPdf(cleaned(), { when: whenStr() + ' (preview, not saved)' }).output('bloburl');
+    window.open(url, '_blank');
+  });
+  window.addEventListener('beforeunload', function (e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+  /* ---------- load ---------- */
+  Promise.all([
+    Swing.loadBest(t),
+    t.card('name', 'address', 'locationName'),
+    Swing.cardFields(t).catch(function () { return {}; }),
+    Swing.loadBank(t),
+    Swing.isAuthorized(t)
+  ]).then(function (r) {
+    var saved = r[0], card = r[1], f = r[2] || {};
+    bank = r[3] || bank;
+    meta.needsAuth = !r[4];
+    var p = Swing.parseCardName(card.name);
+    if (saved) {
+      sheet = saved;
+      if (!sheet.items || !sheet.items.length) sheet.items = [Swing.newItem()];
+      meta.updated = saved.updated; meta.by = saved.by;
+      setStatus('Last saved ' + saved.updated + (saved.by ? ' by ' + saved.by : ''));
+    } else {
+      sheet = Swing.emptySheet();
+      sheet.customer = f['customer name'] || p.customer;
+      sheet.job = f['job number'] || p.job;
+      sheet.service = f['service'] || p.service;
+      sheet.foreman = f['foreman'] || '';
+      sheet.year = p.year || String(new Date().getFullYear());
+      if (card.address) {
+        var parts = card.address.split(',');
+        sheet.address = parts.shift().trim();
+        sheet.city = parts.join(',').replace(/,\s*(United States|USA)\s*$/i, '').replace(/\s*\d{5}(-\d{4})?\s*$/, '').trim();
+      }
+      setStatus('New sheet · not saved yet');
+    }
+    sheet.costCode = f[String(CFG.costCodeField || 'Cost Code').toLowerCase()] || sheet.costCode || '';
+    fillDatalists(); render();
+    if (!meta.needsAuth) {
+      findContracts().then(function (files) {
+        // New sheet with a contract on the card: read it straight away
+        if (!saved && files.length) importContract(files[0]);
+      });
+    }
+  }).catch(function (err) {
+    page.textContent = '';
+    page.appendChild(el('p', { class: 'status err', text: 'Could not load this sheet: ' + ((err && err.message) || err) }));
+  });
+})();
+</script>
+</body>
+</html>

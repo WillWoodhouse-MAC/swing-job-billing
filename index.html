@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Swing Job Billing – Power-Up connector</title>
+  <script src="https://p.trellocdn.com/power-up.min.js" crossorigin="anonymous"></script>
+  <script>window.TrelloPowerUp || document.write('<script src="https://p.trello.com/power-up.min.js"><\/script>');</script>
+  <script src="./config.js"></script>
+  <script src="./lib/lz-string.min.js"></script>
+  <script src="./shared.js"></script>
+</head>
+<body>
+<script>
+  var ICON = Swing.iconUrl();
+
+  function openSheet(t) {
+    return t.modal({ url: t.signUrl('./billing.html'), fullscreen: true, title: 'Swing Job Billing' });
+  }
+
+  // Only on swing job cards (by Cost Code), or any card that already has a billing sheet
+  function showHere(t) {
+    return Promise.all([Swing.isSwingCard(t), Swing.loadBest(t).catch(function () { return null; })])
+      .then(function (r) { return !!(r[0] || r[1]); });
+  }
+
+  TrelloPowerUp.initialize({
+    'card-back-section': function (t) {
+      return showHere(t).then(function (ok) {
+        if (!ok) return null;
+        return {
+          title: 'Swing Job Billing',
+          icon: ICON,
+          content: { type: 'iframe', url: t.signUrl('./section.html'), height: 50 }
+        };
+      });
+    },
+
+    'card-badges': function (t) {
+      return Swing.load(t).then(function (d) {
+        if (!d) return [];
+        var s = Swing.stats(d);
+        return [{ icon: ICON, text: 'Billing · ' + s.items, color: null }];
+      });
+    },
+
+    'card-buttons': function (t) {
+      return showHere(t).then(function (ok) {
+        return ok ? [{ icon: ICON, text: 'Swing Billing', callback: openSheet }] : [];
+      });
+    }
+  }, {
+    appKey: SWING_CONFIG.appKey,
+    appName: SWING_CONFIG.appName
+  });
+</script>
+</body>
+</html>
