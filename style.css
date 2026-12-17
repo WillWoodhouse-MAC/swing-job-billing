@@ -296,3 +296,34 @@ body.modal-open { overflow: hidden; }
 .badge:empty { display: none; }
 .badge.ok { background: #e6efe3; color: #2f5a33; }
 .badge.no { background: #fbefd0; color: #8a5c00; }
+
+/* ---- sections (one per contract) ---- */
+.file-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-bottom: 10px; }
+.file-row { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #efede6; }
+.file-row:last-child { border-bottom: 0; }
+.file-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-row .badge { margin-right: 0; }
+.file-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn.xs.primary { background: var(--green-dk, #233a24); color: #fff; border-color: transparent; padding: 3px 9px; font-size: 12px; }
+.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sec-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sec-left > div { min-width: 0; display: flex; flex-direction: column; }
+.num-dot { flex: none; width: 26px; height: 26px; border-radius: 50%; background: #2e4a2f; color: #fff; font-weight: 800; font-size: 13px; display: flex; align-items: center; justify-content: center; }
+.sec-title { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; color: var(--ink); min-width: 0; }
+.sec-title span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sec-title-input { font-weight: 700; font-size: 15px; margin-left: -8px; min-width: 240px; }
+.sec-menu { display: flex; gap: 6px; flex: none; }
+.sec-notes { padding: 12px 16px 16px; border-top: 1px solid var(--line); background: #fbfaf6; }
+.sec-notes label { display: block; font-size: 11px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+.sec-notes textarea { width: 100%; }
+.empty-note { text-align: center; color: var(--muted); padding: 26px 10px; }
+.field .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
+@media (max-width: 600px) {
+  .sec-head { flex-wrap: wrap; }
+  .sec-menu { width: 100%; justify-content: flex-end; }
+  .sec-title-input { min-width: 0; }
+  .file-row { flex-wrap: wrap; }
+}
+
+.badge.sum { background: #e8eef7; color: #2c4a72; }
+.pick .raw { white-space: normal; }

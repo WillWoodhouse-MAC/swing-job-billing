@@ -49,9 +49,42 @@
     var k = nameKey(m.d);
     return sage.items.some(function (r) { return nameKey(r.name) === k; });
   };
+  /* A sheet holds one section per contract PDF (plus any sections added by hand).
+     section: { contract: {id, name, at, local} | null, title, notes, items: [...] } */
+  P.newSection = function (contract) {
+    return { contract: contract || null, title: '', notes: '', items: [] };
+  };
   P.emptySheet = function () {
-    return { v: 1, customer: '', address: '', city: '', job: '', service: '', costCode: '', foreman: '', year: '',
-             notes: '', contract: null, items: [P.newItem()] };
+    return { v: 2, customer: '', address: '', city: '', job: '', service: '', costCode: '', foreman: '', foremanAuto: false,
+             year: '', notes: '', sections: [] };
+  };
+  /* Bring an older one-table sheet (v1) up to sections */
+  P.normalize = function (d) {
+    if (!d) return d;
+    if (!d.sections) {
+      var items = (d.items || []).filter(function (m) { return (m.d || '').trim() || String(m.q || '').trim(); });
+      d.sections = (items.length || d.contract) ? [{ contract: d.contract || null, title: '', notes: '', items: items }] : [];
+      delete d.items; delete d.contract;
+    }
+    d.sections.forEach(function (sec) { sec.items = sec.items || []; sec.notes = sec.notes || ''; sec.title = sec.title || ''; });
+    d.v = 2;
+    return d;
+  };
+  P.sectionTitle = function (sec, i) {
+    if (sec.contract && sec.contract.name) return sec.contract.name.replace(/\.pdf$/i, '');
+    return (sec.title || '').trim() || 'Additional materials';
+  };
+  /* Foreman from the board name: "6-1-4 - Humberto Oloarte" -> "Humberto Oloarte".
+     Boards whose name after the numbers isn't a person's name are ignored. */
+  var NOT_A_NAME = /\b(service|services|request|requests|completed|complete|holding|approved|work|board|billing|billed|seasonal|construction|maintenance|crew|jobs?|template|archive|subcontract\w*|inventory|not|planter\w*|swing|office|sales|tree|lawn|design|estimat\w*|previous|years?)\b/i;
+  P.foremanFromBoard = function (name) {
+    var m = String(name || '').match(/^\s*\d+(?:[-.]\d+)*\s*[-\u2013\u2014:]\s*(.+?)\s*$/);
+    if (!m) return '';
+    var rest = m[1];
+    var words = rest.split(/\s+/);
+    if (/\d/.test(rest) || words.length < 2 || words.length > 4 || NOT_A_NAME.test(rest)) return '';
+    if (!/^[A-Za-z\u00C0-\u024F'.\- ]+$/.test(rest)) return '';
+    return rest;
   };
 
   /* "Balyasny, Valery | 33629 | Emergency Tree Service" -> customer, job, service */
@@ -75,7 +108,29 @@
     try { return JSON.parse(LZString.decompressFromEncodedURIComponent(str)); } catch (e) { return null; }
   };
 
-  P.load = function (t) { return t.get('card', 'shared', KEY).then(P.decode); };
+  /* Sheets are stored compactly (Trello allows ~4,000 characters per card): materials become short arrays */
+  function packSheet(d) {
+    return { v: 2, c: d.customer || '', a: d.address || '', ci: d.city || '', j: d.job || '', s: d.service || '', k: d.costCode || '',
+      f: d.foreman || '', fa: d.foremanAuto ? 1 : 0, y: d.year || '', n: d.notes || '', ts: d.ts || 0, up: d.updated || '', by: d.by || '', p: d.pdfId || '',
+      x: (d.sections || []).map(function (sec) {
+        var c = sec.contract;
+        return [c ? c.id : '', c ? c.name : '', c ? (c.at || '') : '', sec.title || '', sec.notes || '',
+          (sec.items || []).map(function (m) { return [m.d || '', m.u || '', m.cc || '', String(m.q == null ? '' : m.q), String(m.cq == null ? '' : m.cq)]; })];
+      }) };
+  }
+  function unpackSheet(o) {
+    if (!o) return null;
+    if (!o.x) return P.normalize(o);            // older format
+    return { v: 2, customer: o.c, address: o.a, city: o.ci, job: o.j, service: o.s, costCode: o.k, foreman: o.f, foremanAuto: !!o.fa,
+      year: o.y, notes: o.n, ts: o.ts, updated: o.up, by: o.by, pdfId: o.p,
+      sections: o.x.map(function (r) {
+        return { contract: r[0] || r[1] ? { id: r[0], name: r[1], at: r[2], local: /^local-/.test(r[0]) } : null, title: r[3], notes: r[4],
+          items: (r[5] || []).map(function (a) { return { d: a[0], u: a[1], cc: a[2], q: a[3], cq: a[4] }; }) };
+      }) };
+  }
+  P.encodeSheet = function (d) { return P.encode(packSheet(d)); };
+  P.decodeSheet = function (str) { return unpackSheet(P.decode(str)); };
+  P.load = function (t) { return t.get('card', 'shared', KEY).then(P.decodeSheet); };
 
   /* Phone link in the description carries a compact copy: billing.html?card=ID#d=DATA */
   P.phoneUrl = function (cardId, enc) {
@@ -85,7 +140,7 @@
   P.parseDescData = function (desc) {
     var re = /billing\.html\?card=[^#\s)]*#d=([A-Za-z0-9+\-$]+)/g, m, last = null;
     while ((m = re.exec(desc || ''))) last = m[1];
-    return last ? P.decode(last) : null;
+    return last ? P.decodeSheet(last) : null;
   };
   /* Load whichever copy was saved most recently (desktop storage or the phone link) */
   P.loadBest = function (t) {
@@ -128,7 +183,7 @@
   };
 
   P.save = function (t, sheet) {
-    var enc = P.encode(sheet);
+    var enc = P.encodeSheet(sheet);
     if (enc.length > LIMIT) {
       return Promise.reject(new Error('This sheet is too large for Trello to store (' + enc.length +
         ' of ' + LIMIT + ' characters). Shorten some notes or material names.'));
@@ -187,8 +242,14 @@
   };
   P.fmt = function (n) { return isNaN(n) ? '' : String(Math.round(n * 100) / 100); };
 
+  P.cleanSectionItems = function (sec) {
+    return (sec.items || []).filter(function (m) { return (m.d || '').trim() || String(m.q || '').trim(); });
+  };
+  /* Every material on the sheet, all sections together */
   P.cleanItems = function (sheet) {
-    return (sheet.items || []).filter(function (m) { return (m.d || '').trim() || String(m.q || '').trim(); });
+    var out = [];
+    (sheet.sections || []).forEach(function (sec) { out = out.concat(P.cleanSectionItems(sec)); });
+    return out;
   };
   /* How a line compares with the contract: 'same', 'more', 'less', 'added' (not on contract) or 'removed' (used 0) */
   P.change = function (m) {
@@ -206,7 +267,8 @@
       if (!isNaN(P.num(m.cq))) fromContract++;
       if (P.change(m) !== 'same') changed++;
     });
-    return { items: items.length, fromContract: fromContract, changed: changed };
+    var contracts = (sheet.sections || []).filter(function (sec) { return sec.contract; }).length;
+    return { items: items.length, fromContract: fromContract, changed: changed, sections: (sheet.sections || []).length, contracts: contracts };
   };
 
   /* Name shown in Trello: "Balyasny, Valery - 33629 - Swing Job Billing.pdf" */
@@ -223,7 +285,7 @@
     var M = 48, R = W - M, CW = W - 2 * M, TOP = 48, BOTTOM = H - 58;
     var GREEN = [46, 74, 47], INK = [31, 42, 31], MUTED = [107, 111, 102], LINE = [226, 223, 213], SOFT = [244, 242, 236],
         AMBER = [138, 92, 0], AMBER_BG = [253, 246, 216];
-    var st = P.stats(d), items = P.cleanItems(d), y = TOP;
+    var st = P.stats(d), y = TOP;
 
     function color(c) { doc.setTextColor(c[0], c[1], c[2]); }
     function font(style, size) { doc.setFont('helvetica', style); doc.setFontSize(size); }
@@ -234,7 +296,7 @@
     function need(h) { if (y + h > BOTTOM) { newPage(); return true; } return false; }
 
     /* ---- header: job info on the left, quick stats on the right ---- */
-    var stats = [[String(st.items), 'MATERIALS'], [String(st.fromContract), 'ON CONTRACT'], [String(st.changed), 'CHANGED']];
+    var stats = [[String(st.items), 'MATERIALS'], [String(st.contracts), st.contracts === 1 ? 'CONTRACT' : 'CONTRACTS'], [String(st.changed), 'CHANGED']];
     var bw = 66, bh = 46, gap = 8, statsW = stats.length * bw + (stats.length - 1) * gap;
     var leftW = CW - statsW - 24;
 
@@ -263,59 +325,113 @@
     fill(GREEN); doc.rect(M, y, CW, 2, 'F');
     y += 20;
 
-    /* ---- contract + notes ---- */
-    if (d.contract && d.contract.name) {
-      font('bold', 7.5); color(MUTED); doc.text('CONTRACT', M, y + 4, { charSpace: 0.6 });
-      font('normal', 10); color(INK); doc.text(wrap(d.contract.name, CW - 70)[0], M + 62, y + 4);
-      y += 18;
-    }
-    if ((d.notes || '').trim()) {
+    /* ---- office notes for the whole job ---- */
+    function notesBox(label, text) {
       font('normal', 10.5);
-      var nl = wrap(d.notes.trim(), CW - 24);
+      var nl = wrap(text.trim(), CW - 24);
       var nh = 24 + nl.length * 14;
       need(nh + 10);
       fill(SOFT); doc.roundedRect(M, y, CW, nh, 5, 5, 'F');
-      font('bold', 7.5); color(MUTED); doc.text('NOTES', M + 12, y + 15, { charSpace: 0.6 });
+      font('bold', 7.5); color(MUTED); doc.text(label, M + 12, y + 15, { charSpace: 0.6 });
       font('normal', 10.5); color(INK);
       nl.forEach(function (ln, i) { doc.text(ln, M + 12, y + 30 + i * 14); });
-      y += nh + 18;
+      y += nh + 16;
     }
+    if ((d.notes || '').trim()) notesBox('NOTES', d.notes);
 
-    /* ---- materials table: Material | Unit | Contract | Billed ---- */
+    /* ---- one block per section: heading bar, table, notes ---- */
     var BQ = R - 8, CQ = R - 74, CCX = R - 176, UX = R - 252, DW = UX - M - 16, ROW = 20, sage = meta && meta.sage;
-    function head(cont) {
-      font('bold', 10); color(GREEN);
-      doc.text('MATERIALS TO BILL' + (cont ? '  (CONTINUED)' : ''), M, y + 10, { charSpace: 0.8 });
-      y += 16; fill(GREEN); doc.rect(M, y, CW, 1.5, 'F'); y += 4;
+    function rowLines(m) { return wrap(m.d || '(no name)', DW); }
+    function rowNote(m) {
+      var ch = P.change(m);
+      var note = ch === 'added' ? 'Not on contract' : ch === 'removed' ? 'Not used' : ch === 'more' ? 'More than contract' : ch === 'less' ? 'Less than contract' : '';
+      if (!P.inSage(sage, m)) note = (note ? note + '  \u00B7  ' : '') + 'Not in Sage list';
+      return note;
+    }
+    function rowH(m) { font('normal', 11); return Math.max(ROW, 8 + rowLines(m).length * 13 + (rowNote(m) ? 11 : 0)); }
+    function tableHead(qtyLabel1, qtyLabel2) {
       font('bold', 7.5); color(MUTED);
       doc.text('MATERIAL', M + 8, y + 11, { charSpace: 0.6 });
       doc.text('UNIT', UX, y + 11, { charSpace: 0.6 });
       doc.text('COST CODE', CCX, y + 11, { charSpace: 0.6 });
-      doc.text('CONTRACT', CQ, y + 11, { align: 'right', charSpace: 0.6 });
-      doc.text('BILLED', BQ, y + 11, { align: 'right', charSpace: 0.6 });
+      doc.text(qtyLabel1, CQ, y + 11, { align: 'right', charSpace: 0.6 });
+      doc.text(qtyLabel2, BQ, y + 11, { align: 'right', charSpace: 0.6 });
       y += 16;
     }
-    need(16 + 20 + ROW * 3);
-    head(false);
-    if (!items.length) { font('italic', 10); color(MUTED); doc.text('No materials listed.', M + 8, y + 14); y += 26; }
-    items.forEach(function (m, k) {
-      var ch = P.change(m);
-      var note = ch === 'added' ? 'Not on contract' : ch === 'removed' ? 'Not used' : ch === 'more' ? 'More than contract' : ch === 'less' ? 'Less than contract' : '';
-      if (!P.inSage(sage, m)) note = (note ? note + '  \u00B7  ' : '') + 'Not in Sage list';
-      var dl = wrap(m.d || '(no name)', DW);
-      var rh = Math.max(ROW, 8 + dl.length * 13 + (note ? 11 : 0));
-      if (y + rh > BOTTOM) { newPage(); head(true); }
-      if (ch !== 'same' || !P.inSage(sage, m)) { fill(AMBER_BG); doc.rect(M, y, CW, rh, 'F'); }
-      else if (k % 2 === 0) { fill(SOFT); doc.rect(M, y, CW, rh, 'F'); }
-      font('normal', 11); color(INK); dl.forEach(function (ln, j) { doc.text(ln, M + 8, y + 14 + j * 13); });
-      if (note) { font('bold', 7.5); color(AMBER); doc.text(note.toUpperCase(), M + 8, y + 14 + dl.length * 13 - 1, { charSpace: 0.4 }); }
-      font('normal', 10.5); color(MUTED); doc.text(wrap(m.u || '', CCX - UX - 8)[0] || '', UX, y + 14);
-      doc.text(String(m.cc || ''), CCX, y + 14);
-      doc.text(isNaN(P.num(m.cq)) ? '\u2014' : String(m.cq), CQ, y + 14, { align: 'right' });
-      font('bold', 11); color(ch === 'same' ? INK : AMBER); doc.text(String(m.q === '' || m.q == null ? '\u2014' : m.q), BQ, y + 14, { align: 'right' });
-      y += rh;
-      stroke(LINE); doc.setLineWidth(0.5); doc.line(M, y, R, y);
+    function sectionBar(n, title, sub, cont) {
+      fill(SOFT); doc.roundedRect(M, y, CW, 28, 5, 5, 'F');
+      fill(GREEN); doc.circle(M + 16, y + 14, 8, 'F');
+      font('bold', 9); doc.setTextColor(255, 255, 255); doc.text(String(n), M + 16, y + 17.2, { align: 'center' });
+      font('bold', 11.5); color(INK);
+      var tl = wrap(title + (cont ? '  (continued)' : ''), CW - 150)[0];
+      doc.text(tl, M + 32, y + 18);
+      font('normal', 9); color(MUTED); doc.text(sub, R - 10, y + 18, { align: 'right' });
+      y += 34;
+    }
+    var sections = (d.sections || []).filter(function (sec) { return P.cleanSectionItems(sec).length || (sec.notes || '').trim() || sec.contract; });
+    if (!sections.length) { font('italic', 10); color(MUTED); doc.text('No materials listed.', M + 8, y + 14); y += 26; }
+    sections.forEach(function (sec, si) {
+      var items = P.cleanSectionItems(sec);
+      var title = P.sectionTitle(sec);
+      var changed = items.filter(function (m) { return P.change(m) !== 'same'; }).length;
+      var sub = items.length + (items.length === 1 ? ' material' : ' materials') + (changed ? '  \u00B7  ' + changed + ' changed' : '');
+      var notesH = (sec.notes || '').trim() ? 24 + wrap(sec.notes.trim(), CW - 24).length * 14 + 16 : 0;
+      var full = 34 + 16 + items.reduce(function (a, m) { return a + rowH(m); }, 0) + (items.length ? 0 : 26) + notesH + 12;
+      // a section moves whole to the next page when it fits on one page
+      if (y + full > BOTTOM && full <= BOTTOM - TOP) newPage();
+      else need(34 + 16 + ROW * 2);
+      sectionBar(si + 1, title, sub, false);
+      tableHead('CONTRACT', 'BILLED');
+      if (!items.length) { font('italic', 10); color(MUTED); doc.text('No materials in this section.', M + 8, y + 14); y += 26; }
+      items.forEach(function (m, k) {
+        var ch = P.change(m), note = rowNote(m), dl = rowLines(m), rh = rowH(m);
+        if (y + rh > BOTTOM) { newPage(); sectionBar(si + 1, title, sub, true); tableHead('CONTRACT', 'BILLED'); }
+        if (note) { fill(AMBER_BG); doc.rect(M, y, CW, rh, 'F'); }
+        else if (k % 2 === 1) { fill(SOFT); doc.rect(M, y, CW, rh, 'F'); }
+        font('normal', 11); color(INK); dl.forEach(function (ln, j) { doc.text(ln, M + 8, y + 14 + j * 13); });
+        if (note) { font('bold', 7.5); color(AMBER); doc.text(note.toUpperCase(), M + 8, y + 14 + dl.length * 13 - 1, { charSpace: 0.4 }); }
+        font('normal', 10.5); color(MUTED); doc.text(wrap(m.u || '', CCX - UX - 8)[0] || '', UX, y + 14);
+        doc.text(String(m.cc || ''), CCX, y + 14);
+        doc.text(isNaN(P.num(m.cq)) ? '\u2014' : String(m.cq), CQ, y + 14, { align: 'right' });
+        font('bold', 11); color(ch === 'same' ? INK : AMBER); doc.text(String(m.q === '' || m.q == null ? '\u2014' : m.q), BQ, y + 14, { align: 'right' });
+        y += rh;
+        stroke(LINE); doc.setLineWidth(0.5); doc.line(M, y, R, y);
+      });
+      y += 10;
+      if ((sec.notes || '').trim()) notesBox('NOTES  \u00B7  ' + title.toUpperCase().slice(0, 60), sec.notes);
+      y += 8;
     });
+
+    /* ---- totals across all sections (only when there is more than one) ---- */
+    var withItems = sections.filter(function (sec) { return P.cleanSectionItems(sec).length; });
+    if (withItems.length > 1) {
+      var tot = {}, order = [];
+      P.cleanItems(d).forEach(function (m) {
+        var k = [(m.d || '').trim().toLowerCase(), (m.u || '').trim().toLowerCase(), String(m.cc || '').trim()].join('|');
+        if (!tot[k]) { tot[k] = { d: m.d, u: m.u, cc: m.cc, q: 0, cq: 0, hasCq: false }; order.push(k); }
+        var q = P.num(m.q), cq = P.num(m.cq);
+        if (!isNaN(q)) tot[k].q += q;
+        if (!isNaN(cq)) { tot[k].cq += cq; tot[k].hasCq = true; }
+      });
+      order.sort(function (a, b) { return a < b ? -1 : 1; });
+      need(40 + ROW * 3);
+      y += 6;
+      font('bold', 10); color(GREEN); doc.text('MATERIAL TOTALS  (ALL SECTIONS)', M, y + 10, { charSpace: 0.8 });
+      y += 16; fill(GREEN); doc.rect(M, y, CW, 1.5, 'F'); y += 4;
+      tableHead('CONTRACT', 'BILLED');
+      order.forEach(function (k, n) {
+        var m = tot[k]; font('normal', 11);
+        var dl = wrap(m.d || '', DW), rh = Math.max(ROW, 8 + dl.length * 13);
+        if (y + rh > BOTTOM) { newPage(); font('bold', 10); color(GREEN); doc.text('MATERIAL TOTALS  (CONTINUED)', M, y + 10, { charSpace: 0.8 }); y += 20; tableHead('CONTRACT', 'BILLED'); }
+        if (n % 2 === 1) { fill(SOFT); doc.rect(M, y, CW, rh, 'F'); }
+        font('normal', 11); color(INK); dl.forEach(function (ln, j) { doc.text(ln, M + 8, y + 14 + j * 13); });
+        font('normal', 10.5); color(MUTED); doc.text(wrap(m.u || '', CCX - UX - 8)[0] || '', UX, y + 14);
+        doc.text(String(m.cc || ''), CCX, y + 14);
+        doc.text(m.hasCq ? P.fmt(m.cq) : '\u2014', CQ, y + 14, { align: 'right' });
+        font('bold', 11); color(INK); doc.text(P.fmt(m.q), BQ, y + 14, { align: 'right' });
+        y += rh; stroke(LINE); doc.setLineWidth(0.5); doc.line(M, y, R, y);
+      });
+    }
 
     /* ---- footer on every page ---- */
     var pages = doc.getNumberOfPages();
@@ -344,7 +460,7 @@
 
   /* ---------- Copy of the sheet in the card description (link that opens it on a phone) ---------- */
   P.summaryMarkdown = function (d, cardId, withData) {
-    return '[' + (CFG.phoneLinkText || 'Swing Job Billing Sheet') + '](' + P.phoneUrl(cardId, withData ? P.encode(d) : '') + ')';
+    return '[' + (CFG.phoneLinkText || 'Swing Job Billing Sheet') + '](' + P.phoneUrl(cardId, withData ? P.encodeSheet(d) : '') + ')';
   };
   var LINK_RE = /\[[^\]\n]*\]\((?:https?:\/\/[^)\s]*billing\.html\?card=[^)\s]*)(?:\s+"[^"]*")?\)/g;
   var BARE_RE = /https?:\/\/\S*billing\.html\?card=\S*/g;

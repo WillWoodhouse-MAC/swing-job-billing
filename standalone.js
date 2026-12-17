@@ -72,13 +72,15 @@
     set: function () { return Promise.resolve(); },
     card: function () {
       return card().then(function (c) {
-        return { id: c.id, name: c.name, desc: c.desc, idList: c.idList, shortLink: c.shortLink,
+        return { id: c.id, name: c.name, desc: c.desc, idList: c.idList, idBoard: c.idBoard, shortLink: c.shortLink,
                  address: c.address, locationName: c.locationName, customFieldItems: c.customFieldItems || [] };
       });
     },
     board: function () {
-      return card().then(function (c) { return api('boards/' + c.idBoard + '/customFields'); })
-        .then(function (f) { return { customFields: f || [] }; });
+      return card().then(function (c) {
+        return Promise.all([api('boards/' + c.idBoard + '/customFields').catch(function () { return []; }),
+                            api('boards/' + c.idBoard + '?fields=name').catch(function () { return {}; })]);
+      }).then(function (r) { return { customFields: r[0] || [], name: (r[1] && r[1].name) || '' }; });
     },
     list: function () {
       return card().then(function (c) { return api('lists/' + c.idList + '?fields=name'); });

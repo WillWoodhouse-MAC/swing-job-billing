@@ -64,9 +64,7 @@
       if (!d || !/[a-z]/i.test(d) || d.length > 90 || isNaN(n) || n <= 0 || n >= 100000) return false;
       if (unitOf(idx, d)) return false;                       // the "description" is just a unit word
       if (ADDRESS.test((q + ' ' + d).trim())) return false;
-      var k = (q + '|' + u + '|' + d).toLowerCase();
-      if (seen[k]) return true;
-      seen[k] = 1;
+      // identical lines are kept: the same material can appear in several sections of one contract
       out.push({ q: q, u: u, d: d, raw: raw, sure: !!sure });
       return true;
     }
