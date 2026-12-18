@@ -1,6 +1,6 @@
 {
  "source": "Coda: Sage Material List",
- "count": 5647,
+ "count": 5648,
  "items": [
   {
    "part": "4408",
@@ -4908,6 +4908,12 @@
    "part": "614",
    "name": "Birch Large Painted White 40\"-48\"",
    "unit": "Branches",
+   "cc": "10918"
+  },
+  {
+   "part": "764",
+   "name": "Birch Pole 1-2\"/Dia 36\"",
+   "unit": "Each",
    "cc": "10918"
   },
   {
@@ -33885,5 +33891,5 @@
    "cc": "6463"
   }
  ],
- "updated": "2026-12-17T23:45:05.089Z"
+ "updated": "2026-12-18T16:51:50.540Z"
 }
