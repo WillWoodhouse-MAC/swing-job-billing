@@ -28,7 +28,9 @@
       <nav class="tabs" role="tablist">
         <button class="tab on" data-view="materials" type="button">Materials <span class="count" id="cMat"></span></button>
         <button class="tab" data-view="job" type="button">Job Info</button>
+        <button class="tab" data-view="messages" type="button">Messages <span class="count" id="cMsg"></span></button>
       </nav>
+      <div class="mail-wrap" id="mailWrap"></div>
     </div>
   </div>
 </header>
@@ -58,7 +60,8 @@
   var statusEl = document.getElementById('status');
   var sheet = null, meta = {}, bank = { mats: [], units: [] }, sage = null, dirty = false, view = 'materials';
   var cards = { files: null, busy: '', msg: '', err: false };   // the PDFs on the card
-  var boardForeman = '', boardName = '', fieldForeman = '';
+  var boardForeman = '', boardName = '', fieldForeman = '', cardDue = '', cardDone = false, cardUrl = '';
+  var msgs = { list: null, members: null, draft: '', busy: false, err: '', me: '' };
 
   /* ---------- helpers ---------- */
   function setStatus(msg, kind) { statusEl.textContent = msg || ''; statusEl.className = 'status' + (kind ? ' ' + kind : ''); }
@@ -126,7 +129,8 @@
     if (!sheet) return;
     document.getElementById('title').textContent = sheet.customer || 'New customer';
     document.getElementById('addr').textContent = [sheet.address, sheet.city].filter(Boolean).join(', ') || 'No address yet';
-    document.getElementById('jobline').textContent = [sheet.job ? 'Job #' + sheet.job : '', sheet.service, sheet.costCode ? 'Job cost code ' + sheet.costCode : '', sheet.foreman ? 'Foreman ' + sheet.foreman : ''].filter(Boolean).join(' \u00B7 ');
+    document.getElementById('jobline').textContent = [sheet.job ? 'Job #' + sheet.job : '', sheet.service, sheet.costCode ? 'Job cost code ' + sheet.costCode : '', sheet.foreman ? 'Foreman ' + sheet.foreman : '', sheet.completed ? 'Completed ' + Swing.niceDate(sheet.completed) + (cardDone ? ' \u2713' : '') : ''].filter(Boolean).join(' \u00B7 ');
+    renderMail();
     var st = Swing.stats(sheet);
     document.getElementById('cMat').textContent = st.items;
     var sm = document.getElementById('summary'); sm.textContent = '';
@@ -164,7 +168,7 @@
         el('button', { class: 'btn sm', type: 'button', text: 'Allow', onclick: doAuthorize })
       ]));
     }
-    if (view === 'job') renderJob(); else renderMaterials();
+    if (view === 'job') renderJob(); else if (view === 'messages') renderMessages(); else renderMaterials();
     refreshChrome();
     window.scrollTo(0, y);
   }
@@ -195,12 +199,111 @@
           field('Job cost code', input(sheet, 'costCode', { class: 'box', inputmode: 'numeric' })),
           field('Foreman', foremanBox, foremanHint)
         ]),
+        el('div', { class: 'grid-2' }, [
+          field('Completed date', input(sheet, 'completed', { class: 'box', type: 'date' }, function () { sheet.completedAuto = false; refreshChrome(); }), completedHint()),
+          el('div')
+        ]),
         field('Notes for the office (whole job)', area(sheet, 'notes', { class: 'box', rows: 3, placeholder: 'e.g. Bill T&M but not to exceed contract' }))
       ])
     ]));
   }
 
   /* ----- the PDFs on the card ----- */
+  function completedHint() {
+    var tick = cardDone ? 'Marked complete \u2713' : 'Not marked complete yet';
+    if (sheet.completedAuto && cardDue && sheet.completed === cardDue) return 'From the card\u2019s due date \u00B7 ' + tick;
+    if (cardDue) return 'Typed in. The card\u2019s due date is ' + Swing.niceDate(cardDue) + ' \u00B7 ' + tick;
+    return 'The card has no due date yet \u00B7 ' + tick;
+  }
+
+  /* Email button: a new email whose subject names this job, so it starts its own thread */
+  function renderMail() {
+    var wrap = document.getElementById('mailWrap'); wrap.textContent = '';
+    var parts = Swing.emailParts(sheet, cardUrl);
+    wrap.appendChild(el('a', { class: 'mail-btn', href: parts.gmail, target: '_blank', rel: 'noopener', title: 'Opens a new Gmail message about this job' }, ['Email About This Job']));
+    wrap.appendChild(el('a', { class: 'mail-alt', href: parts.mailto, target: '_blank', rel: 'noopener', title: 'Use your computer\u2019s email app instead of Gmail' }, ['or use email app']));
+  }
+
+  /* ---------- Messages: the card's Trello comments ---------- */
+  function loadMessages() {
+    msgs.err = '';
+    return Promise.all([Swing.listComments(t), msgs.members ? Promise.resolve(msgs.members) : Swing.boardMembers(t)]).then(function (r) {
+      msgs.list = r[0]; msgs.members = r[1];
+      document.getElementById('cMsg').textContent = msgs.list.length || '';
+      if (view === 'messages') render();
+    }).catch(function (err) {
+      msgs.list = msgs.list || [];
+      if (err && err.code === 'NOT_AUTHORIZED') meta.needsAuth = true; else msgs.err = (err && err.message) || 'Could not load the comments.';
+      if (view === 'messages') render();
+    });
+  }
+  function msgText(text) {
+    // show @mentions in bold; everything else as plain text
+    var out = el('div', { class: 'msg-text' });
+    String(text || '').split(/(@[A-Za-z0-9_]+)/).forEach(function (part) {
+      out.appendChild(/^@[A-Za-z0-9_]+$/.test(part) ? el('b', { class: 'mention', text: part }) : document.createTextNode(part));
+    });
+    return out;
+  }
+  function whenMsg(iso) {
+    var d = new Date(iso); if (isNaN(d)) return '';
+    return d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: d.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined, hour: 'numeric', minute: '2-digit' });
+  }
+  function renderMessages() {
+    var body = el('div', { class: 'msg-list' });
+    if (meta.needsAuth) body.appendChild(el('p', { class: 'muted small', text: 'Click Allow above to see and post comments.' }));
+    else if (msgs.list === null) body.appendChild(el('p', { class: 'muted small', text: 'Loading comments\u2026' }));
+    else if (!msgs.list.length) body.appendChild(el('p', { class: 'muted small', text: 'No comments on this card yet. The first message you post appears here and on the card.' }));
+    (msgs.list || []).forEach(function (m) {
+      body.appendChild(el('div', { class: 'msg' }, [
+        el('span', { class: 'avatar', text: (m.initials || m.name.split(' ').map(function (w) { return w[0]; }).join('')).slice(0, 2).toUpperCase() }),
+        el('div', { class: 'msg-main' }, [
+          el('div', { class: 'msg-head' }, [el('b', { text: m.name }), el('span', { class: 'muted small', text: whenMsg(m.date) })]),
+          msgText(m.text)
+        ])
+      ]));
+    });
+    if (msgs.err) body.appendChild(el('p', { class: 'small err-text', text: msgs.err }));
+
+    var box = el('textarea', { class: 'box msg-input', rows: 3, placeholder: 'Write a message about this job. Type @ and a name, or click a name below, to notify someone.', value: msgs.draft });
+    box.addEventListener('input', function () { msgs.draft = box.value; postBtn.disabled = !box.value.trim() || msgs.busy; });
+    box.addEventListener('keydown', function (e) { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); post(); } });
+    var chips = el('div', { class: 'mention-chips' });
+    (msgs.members || []).forEach(function (mb) {
+      chips.appendChild(el('button', { class: 'chip', type: 'button', title: 'Mention ' + mb.fullName + ' (@' + mb.username + ')', text: '@ ' + (mb.fullName || mb.username), onclick: function () {
+        var at = '@' + mb.username + ' ', pos = box.selectionStart || box.value.length;
+        box.value = box.value.slice(0, pos) + (pos && !/\s$/.test(box.value.slice(0, pos)) ? ' ' : '') + at + box.value.slice(pos);
+        msgs.draft = box.value; postBtn.disabled = false; box.focus();
+      } }));
+    });
+    var postBtn = el('button', { class: 'btn primary', type: 'button', disabled: !msgs.draft.trim() || msgs.busy, text: msgs.busy ? 'Posting\u2026' : 'Post Comment', onclick: post });
+    function post() {
+      var text = box.value.trim(); if (!text || msgs.busy) return;
+      msgs.busy = true; postBtn.disabled = true; postBtn.textContent = 'Posting\u2026';
+      Swing.postComment(t, text).then(function () { msgs.draft = ''; msgs.busy = false; return loadMessages(); })
+        .catch(function (err) {
+          msgs.busy = false;
+          if (err && err.code === 'NOT_AUTHORIZED') meta.needsAuth = true; else msgs.err = (err && err.message) || 'Could not post the comment.';
+          render();
+        });
+    }
+    page.appendChild(el('section', { class: 'panel' }, [
+      el('div', { class: 'panel-head' }, [el('h2', { text: 'Messages' }),
+        el('button', { class: 'btn xs', type: 'button', text: 'Refresh', onclick: function () { msgs.list = null; render(); loadMessages(); } })]),
+      body,
+      el('div', { class: 'msg-compose' }, [
+        box,
+        msgs.members && msgs.members.length ? el('div', { class: 'small muted', text: 'Notify someone:' }) : null,
+        chips,
+        el('div', { class: 'msg-foot' }, [
+          el('span', { class: 'muted small', text: 'Posts as a comment on this Trello card. Trello emails and notifies anyone you @mention and anyone watching the card.' }),
+          postBtn
+        ])
+      ])
+    ]));
+    var list = page.querySelector('.msg-list'); if (list) list.scrollTop = list.scrollHeight;
+  }
+
   function renderFiles() {
     var body = el('div', { class: 'panel-body contract-body' });
     var files = cards.files;
@@ -600,6 +703,7 @@
   function doAuthorize() {
     Swing.authorize(t).then(function () {
       meta.needsAuth = false; render();
+      loadMessages();
       return findFiles().then(function (files) {
         if (!sheet.sections.length && files.length) return loadAllIfNew(files);
         if (sheet.updated) { setStatus('Connected. Attaching PDF\u2026'); return attachCurrent().then(function () { setStatus('PDF attached to the card \u2713', 'ok'); }); }
@@ -624,7 +728,7 @@
   /* ---------- load ---------- */
   Promise.all([
     Swing.loadBest(t),
-    t.card('name', 'address', 'locationName'),
+    t.card('name', 'address', 'locationName', 'due', 'dueComplete', 'url', 'shortLink'),
     Swing.cardFields(t).catch(function () { return {}; }),
     Swing.loadBank(t),
     Swing.isAuthorized(t),
@@ -642,6 +746,8 @@
     boardForeman = Swing.foremanFromBoard(boardName);
     fieldForeman = f['foreman'] || '';
     var p = Swing.parseCardName(card.name);
+    cardDue = Swing.dueToDate(card.due); cardDone = !!card.dueComplete;
+    cardUrl = card.url || (card.shortLink ? 'https://trello.com/c/' + card.shortLink : '');
     if (saved) {
       sheet = Swing.normalize(saved);
       meta.updated = saved.updated; meta.by = saved.by;
@@ -666,10 +772,16 @@
     } else if (!sheet.foreman && fieldForeman) {
       sheet.foreman = fieldForeman;
     }
+    // Completed date follows the card's due date, unless someone typed a different date
+    if (cardDue && (!saved || sheet.completedAuto || !sheet.completed)) {
+      if (sheet.completed !== cardDue && saved) touch();
+      sheet.completed = cardDue; sheet.completedAuto = true;
+    }
     sheet.costCode = f[String(CFG.costCodeField || 'Cost Code').toLowerCase()] || sheet.costCode || '';
     fillDatalists(); render();
     if (!meta.needsAuth) {
       findFiles().then(function (files) { if (!saved) loadAllIfNew(files); });
+      loadMessages();
     }
   }).catch(function (err) {
     page.textContent = '';

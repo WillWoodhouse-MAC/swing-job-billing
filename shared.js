@@ -56,7 +56,7 @@
   };
   P.emptySheet = function () {
     return { v: 2, customer: '', address: '', city: '', job: '', service: '', costCode: '', foreman: '', foremanAuto: false,
-             year: '', notes: '', sections: [] };
+             year: '', completed: '', completedAuto: false, notes: '', sections: [] };
   };
   /* Bring an older one-table sheet (v1) up to sections */
   P.normalize = function (d) {
@@ -69,6 +69,37 @@
     d.sections.forEach(function (sec) { sec.items = sec.items || []; sec.notes = sec.notes || ''; sec.title = sec.title || ''; });
     d.v = 2;
     return d;
+  };
+  /* Card due date (UTC timestamp) -> "2026-12-17" in the viewer's time zone */
+  P.dueToDate = function (due) {
+    if (!due) return '';
+    var d = new Date(due); if (isNaN(d)) return '';
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  };
+  /* "2026-12-17" -> "Dec 17, 2026" */
+  P.niceDate = function (iso) {
+    var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return String(iso || '');
+    return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  };
+  /* A new email about this job. The subject names the job, so each job gets its own thread. */
+  P.emailParts = function (d, cardUrl) {
+    var subject = ['Swing Job Billing', d.customer, d.job ? 'Job #' + d.job : '', d.service].filter(Boolean).join(' \u2013 ');
+    var body = [
+      'Job: ' + [d.customer, d.job ? '#' + d.job : '', d.service].filter(Boolean).join(' \u00B7 '),
+      [d.address, d.city].filter(Boolean).join(', '),
+      d.foreman ? 'Foreman: ' + d.foreman : '',
+      d.completed ? 'Completed: ' + P.niceDate(d.completed) : '',
+      cardUrl ? 'Trello card: ' + cardUrl : '',
+      '', ''
+    ].filter(function (x, i, a) { return x !== '' || i >= a.length - 2; }).join('\n');
+    var to = CFG.emailTo || '', cc = CFG.emailCc || '';
+    return {
+      gmail: 'https://mail.google.com/mail/?view=cm&fs=1' + (to ? '&to=' + encodeURIComponent(to) : '') + (cc ? '&cc=' + encodeURIComponent(cc) : '') +
+             '&su=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body),
+      mailto: 'mailto:' + encodeURIComponent(to).replace(/%40/g, '@').replace(/%2C/g, ',') + '?subject=' + encodeURIComponent(subject) +
+              (cc ? '&cc=' + encodeURIComponent(cc) : '') + '&body=' + encodeURIComponent(body)
+    };
   };
   P.sectionTitle = function (sec, i) {
     if (sec.contract && sec.contract.name) return sec.contract.name.replace(/\.pdf$/i, '');
@@ -111,7 +142,7 @@
   /* Sheets are stored compactly (Trello allows ~4,000 characters per card): materials become short arrays */
   function packSheet(d) {
     return { v: 2, c: d.customer || '', a: d.address || '', ci: d.city || '', j: d.job || '', s: d.service || '', k: d.costCode || '',
-      f: d.foreman || '', fa: d.foremanAuto ? 1 : 0, y: d.year || '', n: d.notes || '', ts: d.ts || 0, up: d.updated || '', by: d.by || '', p: d.pdfId || '',
+      f: d.foreman || '', fa: d.foremanAuto ? 1 : 0, cd: d.completed || '', cda: d.completedAuto ? 1 : 0, y: d.year || '', n: d.notes || '', ts: d.ts || 0, up: d.updated || '', by: d.by || '', p: d.pdfId || '',
       x: (d.sections || []).map(function (sec) {
         var c = sec.contract;
         return [c ? c.id : '', c ? c.name : '', c ? (c.at || '') : '', sec.title || '', sec.notes || '',
@@ -121,7 +152,7 @@
   function unpackSheet(o) {
     if (!o) return null;
     if (!o.x) return P.normalize(o);            // older format
-    return { v: 2, customer: o.c, address: o.a, city: o.ci, job: o.j, service: o.s, costCode: o.k, foreman: o.f, foremanAuto: !!o.fa,
+    return { v: 2, customer: o.c, address: o.a, city: o.ci, job: o.j, service: o.s, costCode: o.k, foreman: o.f, foremanAuto: !!o.fa, completed: o.cd || '', completedAuto: !!o.cda,
       year: o.y, notes: o.n, ts: o.ts, updated: o.up, by: o.by, pdfId: o.p,
       sections: o.x.map(function (r) {
         return { contract: r[0] || r[1] ? { id: r[0], name: r[1], at: r[2], local: /^local-/.test(r[0]) } : null, title: r[3], notes: r[4],
@@ -311,8 +342,8 @@
     color(MUTED);
     var line2 = [d.job ? 'Job #' + d.job : '', d.service].filter(Boolean).join('   \u00B7   ');
     if (line2) { wrap(line2, leftW).forEach(function (ln) { doc.text(ln, M, ly); ly += 15; }); }
-    var line3 = [d.costCode ? 'Job cost code ' + d.costCode : '', d.foreman ? 'Foreman: ' + d.foreman : ''].filter(Boolean).join('   \u00B7   ');
-    if (line3) { doc.text(wrap(line3, leftW)[0], M, ly); ly += 15; }
+    var line3 = [d.costCode ? 'Job cost code ' + d.costCode : '', d.foreman ? 'Foreman: ' + d.foreman : '', d.completed ? 'Completed ' + P.niceDate(d.completed) : ''].filter(Boolean).join('   \u00B7   ');
+    if (line3) { wrap(line3, leftW).forEach(function (ln) { doc.text(ln, M, ly); ly += 15; }); }
 
     stats.forEach(function (s, i) {
       var x = R - statsW + i * (bw + gap);
@@ -494,6 +525,44 @@
             .then(function (res) { if (!res.ok) throw new Error('Could not update the card description'); });
         });
     });
+  };
+
+  /* ---------- Trello comments on the card (the Messages tab) ---------- */
+  P.listComments = function (t) {
+    return rest(t).then(function (c) {
+      return fetch('https://api.trello.com/1/cards/' + c.cardId + '/actions?filter=commentCard&limit=200&fields=data,date,idMemberCreator&memberCreator_fields=fullName,initials,username&' + c.auth)
+        .then(function (res) {
+          if (res.status === 401) throw notAuth();
+          if (!res.ok) throw new Error('Could not read the comments (' + res.status + ')');
+          return res.json();
+        })
+        .then(function (list) {
+          return (list || []).map(function (a) {
+            var m = a.memberCreator || {};
+            return { id: a.id, date: a.date, text: (a.data && a.data.text) || '', name: m.fullName || m.username || 'Someone', initials: m.initials || '', username: m.username || '' };
+          }).reverse();   // oldest first, like a chat
+        });
+    });
+  };
+  P.postComment = function (t, text) {
+    return rest(t).then(function (c) {
+      var body = new URLSearchParams(); body.append('text', text);
+      return fetch('https://api.trello.com/1/cards/' + c.cardId + '/actions/comments?' + c.auth, { method: 'POST', body: body })
+        .then(function (res) {
+          if (res.status === 401) throw notAuth();
+          if (!res.ok) return res.text().then(function (m) { throw new Error('Trello refused the comment: ' + m); });
+          return res.json();
+        });
+    });
+  };
+  /* People on this card's board, for @mentions */
+  P.boardMembers = function (t) {
+    return rest(t).then(function (c) {
+      return fetch('https://api.trello.com/1/cards/' + c.cardId + '?fields=idBoard&' + c.auth).then(function (r) { return r.json(); })
+        .then(function (card) { return fetch('https://api.trello.com/1/boards/' + card.idBoard + '/members?fields=fullName,username&' + c.auth); })
+        .then(function (r) { return r.ok ? r.json() : []; })
+        .then(function (list) { return (list || []).filter(function (m) { return m.username; }).sort(function (a, b) { return (a.fullName || '') < (b.fullName || '') ? -1 : 1; }); });
+    }).catch(function () { return []; });
   };
 
   /* ---------- Attach the billing PDF (replacing the previous one) ---------- */
