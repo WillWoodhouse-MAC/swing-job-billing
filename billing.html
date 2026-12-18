@@ -61,7 +61,7 @@
   var sheet = null, meta = {}, bank = { mats: [], units: [] }, sage = null, dirty = false, view = 'materials';
   var cards = { files: null, busy: '', msg: '', err: false };   // the PDFs on the card
   var boardForeman = '', boardName = '', fieldForeman = '', cardDue = '', cardDone = false, cardUrl = '';
-  var msgs = { list: null, members: null, draft: '', busy: false, err: '', me: '' };
+  var msgs = { list: null, members: null, draft: '', busy: false, err: '', me: '', photos: [], progress: '' };
 
   /* ---------- helpers ---------- */
   function setStatus(msg, kind) { statusEl.textContent = msg || ''; statusEl.className = 'status' + (kind ? ' ' + kind : ''); }
@@ -238,11 +238,17 @@
     });
   }
   function msgText(text) {
-    // show @mentions in bold; everything else as plain text
+    // @mentions in bold; photos (Markdown images) as links that open full size; everything else as plain text
     var out = el('div', { class: 'msg-text' });
-    String(text || '').split(/(@[A-Za-z0-9_]+)/).forEach(function (part) {
+    var photos = el('div', { class: 'msg-photos' });
+    var rest = String(text || '').replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, function (all, alt, url) {
+      photos.appendChild(el('a', { class: 'photo-link', href: url, target: '_blank', rel: 'noopener', title: 'Open the photo' }, ['\uD83D\uDCF7 ' + (alt || 'Photo')]));
+      return '';
+    }).replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
+    rest.split(/(@[A-Za-z0-9_]+)/).forEach(function (part) {
       out.appendChild(/^@[A-Za-z0-9_]+$/.test(part) ? el('b', { class: 'mention', text: part }) : document.createTextNode(part));
     });
+    if (photos.childNodes.length) out.appendChild(photos);
     return out;
   }
   function whenMsg(iso) {
@@ -276,16 +282,51 @@
         msgs.draft = box.value; postBtn.disabled = false; box.focus();
       } }));
     });
-    var postBtn = el('button', { class: 'btn primary', type: 'button', disabled: !msgs.draft.trim() || msgs.busy, text: msgs.busy ? 'Posting\u2026' : 'Post Comment', onclick: post });
+    function canPost() { return (box.value.trim() || msgs.photos.length) && !msgs.busy; }
+    var postBtn = el('button', { class: 'btn primary', type: 'button', disabled: !canPost(), text: msgs.busy ? (msgs.progress || 'Posting\u2026') : 'Post Comment', onclick: post });
+    box.addEventListener('input', function () { postBtn.disabled = !canPost(); });
+
+    // Photos: chosen here, uploaded to the card when the comment is posted
+    var picker = el('input', { type: 'file', accept: 'image/*', multiple: true, style: 'display:none', onchange: function (e) {
+      Array.prototype.forEach.call(e.target.files || [], function (f) { msgs.photos.push({ file: f, url: URL.createObjectURL(f) }); });
+      e.target.value = ''; msgs.draft = box.value; render();
+    } });
+    var thumbs = el('div', { class: 'photo-thumbs' });
+    msgs.photos.forEach(function (p, i) {
+      thumbs.appendChild(el('div', { class: 'thumb' }, [
+        el('img', { src: p.url, alt: p.file.name || 'Photo' }),
+        msgs.busy ? null : el('button', { class: 'thumb-x', type: 'button', 'aria-label': 'Remove photo', text: '\u00D7', onclick: function () {
+          URL.revokeObjectURL(p.url); msgs.photos.splice(i, 1); msgs.draft = box.value; render();
+        } })
+      ]));
+    });
+    var photoBtn = el('button', { class: 'btn sm', type: 'button', disabled: msgs.busy, text: '\uD83D\uDCF7  Add Photos', onclick: function () { picker.click(); } });
+
     function post() {
-      var text = box.value.trim(); if (!text || msgs.busy) return;
-      msgs.busy = true; postBtn.disabled = true; postBtn.textContent = 'Posting\u2026';
-      Swing.postComment(t, text).then(function () { msgs.draft = ''; msgs.busy = false; return loadMessages(); })
-        .catch(function (err) {
-          msgs.busy = false;
-          if (err && err.code === 'NOT_AUTHORIZED') meta.needsAuth = true; else msgs.err = (err && err.message) || 'Could not post the comment.';
-          render();
-        });
+      var text = box.value.trim(); if (!canPost()) return;
+      var list = msgs.photos.slice(), done = [];
+      msgs.busy = true; msgs.err = ''; msgs.draft = box.value;
+      function upload(i) {
+        if (i >= list.length) return Promise.resolve();
+        msgs.progress = 'Uploading photo ' + (i + 1) + ' of ' + list.length + '\u2026'; render();
+        return Swing.uploadPhoto(t, list[i].file).then(function (att) { done.push(att); return upload(i + 1); });
+      }
+      upload(0).then(function () {
+        msgs.progress = 'Posting\u2026'; render();
+        var full = [text, done.length ? Swing.photoMarkdown(done) : ''].filter(Boolean).join('\n\n');
+        return Swing.postComment(t, full);
+      }).then(function () {
+        msgs.photos.forEach(function (p) { URL.revokeObjectURL(p.url); });
+        msgs.photos = []; msgs.draft = ''; msgs.busy = false; msgs.progress = '';
+        return loadMessages();
+      }).catch(function (err) {
+        msgs.busy = false; msgs.progress = '';
+        // photos that already uploaded stay on the card; drop them from the list so they aren't sent twice
+        msgs.photos = msgs.photos.slice(done.length);
+        if (err && err.code === 'NOT_AUTHORIZED') meta.needsAuth = true;
+        else msgs.err = ((err && err.message) || 'Could not post the comment.') + (done.length ? ' (' + done.length + ' photo' + (done.length === 1 ? ' was' : 's were') + ' already attached to the card.)' : '');
+        render();
+      });
     }
     page.appendChild(el('section', { class: 'panel' }, [
       el('div', { class: 'panel-head' }, [el('h2', { text: 'Messages' }),
@@ -293,6 +334,8 @@
       body,
       el('div', { class: 'msg-compose' }, [
         box,
+        thumbs.childNodes.length ? thumbs : null,
+        el('div', { class: 'photo-row' }, [photoBtn, picker, msgs.photos.length ? el('span', { class: 'muted small', text: msgs.photos.length + (msgs.photos.length === 1 ? ' photo' : ' photos') + ' will be attached to the card and shown in the comment' }) : null]),
         msgs.members && msgs.members.length ? el('div', { class: 'small muted', text: 'Notify someone:' }) : null,
         chips,
         el('div', { class: 'msg-foot' }, [

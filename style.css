@@ -368,3 +368,13 @@ body.modal-open { overflow: hidden; }
 .chip:hover { background: #eef3ea; }
 .msg-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .msg-foot .btn { white-space: nowrap; flex: none; }
+
+/* ---- photos in messages ---- */
+.photo-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.photo-thumbs { display: flex; gap: 8px; flex-wrap: wrap; }
+.thumb { position: relative; width: 84px; height: 84px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); background: #fff; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb-x { position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: rgba(0,0,0,.6); color: #fff; font-size: 14px; line-height: 22px; cursor: pointer; padding: 0; }
+.msg-photos { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.photo-link { display: inline-block; font-size: 13px; padding: 4px 10px; border-radius: 999px; background: #eef3ea; color: #23452a; text-decoration: none; font-weight: 600; }
+.photo-link:hover { background: #dfe9da; }

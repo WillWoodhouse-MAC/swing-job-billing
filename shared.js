@@ -82,23 +82,16 @@
     if (!m) return String(iso || '');
     return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   };
-  /* A new email about this job. The subject names the job, so each job gets its own thread. */
-  P.emailParts = function (d, cardUrl) {
-    var subject = ['Swing Job Billing', d.customer, d.job ? 'Job #' + d.job : '', d.service].filter(Boolean).join(' \u2013 ');
-    var body = [
-      'Job: ' + [d.customer, d.job ? '#' + d.job : '', d.service].filter(Boolean).join(' \u00B7 '),
-      [d.address, d.city].filter(Boolean).join(', '),
-      d.foreman ? 'Foreman: ' + d.foreman : '',
-      d.completed ? 'Completed: ' + P.niceDate(d.completed) : '',
-      cardUrl ? 'Trello card: ' + cardUrl : '',
-      '', ''
-    ].filter(function (x, i, a) { return x !== '' || i >= a.length - 2; }).join('\n');
+  /* A new email about this job: subject "Pass, Michelle \u2013 Job #34001 \u2013 Planting", no body,
+     so the sender's own email signature is added as usual. The subject names the job, so each job gets its own thread. */
+  P.emailParts = function (d) {
+    var subject = [d.customer, d.job ? 'Job #' + d.job : '', d.service].filter(Boolean).join(' \u2013 ');
     var to = CFG.emailTo || '', cc = CFG.emailCc || '';
     return {
       gmail: 'https://mail.google.com/mail/?view=cm&fs=1' + (to ? '&to=' + encodeURIComponent(to) : '') + (cc ? '&cc=' + encodeURIComponent(cc) : '') +
-             '&su=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body),
+             '&su=' + encodeURIComponent(subject),
       mailto: 'mailto:' + encodeURIComponent(to).replace(/%40/g, '@').replace(/%2C/g, ',') + '?subject=' + encodeURIComponent(subject) +
-              (cc ? '&cc=' + encodeURIComponent(cc) : '') + '&body=' + encodeURIComponent(body)
+              (cc ? '&cc=' + encodeURIComponent(cc) : '')
     };
   };
   P.sectionTitle = function (sec, i) {
@@ -555,6 +548,53 @@
         });
     });
   };
+  /* Photos for a comment: shrink big phone photos, then attach them to the card.
+     The comment then shows them inline, the same way Trello does for pasted images. */
+  P.shrinkPhoto = function (file, maxSide) {
+    maxSide = maxSide || 2400;
+    if (!/^image\/(jpeg|png|webp)$/i.test(file.type || '')) return Promise.resolve(file);   // e.g. HEIC: upload as is
+    return new Promise(function (resolve) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        var w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, maxSide / Math.max(w, h));
+        if (k === 1 && file.size < 2500000) { URL.revokeObjectURL(url); resolve(file); return; }
+        var c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        c.toBlob(function (b) {
+          if (!b) { resolve(file); return; }
+          var name = (file.name || 'photo').replace(/\.[a-z0-9]+$/i, '') + '.jpg';
+          try { resolve(new File([b], name, { type: 'image/jpeg' })); } catch (e) { b.name = name; resolve(b); }
+        }, 'image/jpeg', 0.85);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); resolve(file); };
+      img.src = url;
+    });
+  };
+  P.uploadPhoto = function (t, file) {
+    return P.shrinkPhoto(file).then(function (f) {
+      // read the photo fully first, so the upload always carries the whole file
+      return Promise.all([rest(t), f.arrayBuffer()]).then(function (r) {
+        var c = r[0], name = f.name || file.name || 'photo.jpg';
+        f = new Blob([r[1]], { type: f.type || 'image/jpeg' });
+        var fd = new FormData();
+        fd.append('key', CFG.appKey); fd.append('token', c.token);
+        fd.append('name', name); fd.append('setCover', 'false');
+        fd.append('file', f, name);
+        return fetch('https://api.trello.com/1/cards/' + c.cardId + '/attachments', { method: 'POST', body: fd })
+          .then(function (res) {
+            if (res.status === 401) throw notAuth();
+            if (!res.ok) return res.text().then(function (m) { throw new Error('Trello refused the photo ' + name + ': ' + m); });
+            return res.json();
+          });
+      });
+    });
+  };
+  /* Comment text for photos: one Markdown image per line, as Trello writes it */
+  P.photoMarkdown = function (atts) {
+    return atts.map(function (a) { return '![' + String(a.name || 'photo').replace(/[\[\]]/g, '') + '](' + a.url + ')'; }).join('\n');
+  };
+
   /* People on this card's board, for @mentions */
   P.boardMembers = function (t) {
     return rest(t).then(function (c) {
