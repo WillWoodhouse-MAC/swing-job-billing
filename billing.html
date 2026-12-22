@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Swing Job Billing</title>
-  <link rel="stylesheet" href="./style.css?v=20261221a">
+  <link rel="stylesheet" href="./style.css?v=20261221b">
   <script src="https://p.trellocdn.com/power-up.min.js" crossorigin="anonymous"></script>
   <script>window.TrelloPowerUp || document.write('<script src="https://p.trello.com/power-up.min.js"><\/script>');</script>
-  <script src="./config.js?v=20261221a"></script>
-  <script src="./lz-string.min.js?v=20261221a"></script>
-  <script src="./jspdf.umd.min.js?v=20261221a"></script>
-  <script src="./pdf.min.js?v=20261221a"></script>
-  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261221a';</script>
-  <script src="./contract.js?v=20261221a"></script>
-  <script src="./shared.js?v=20261221a"></script>
-  <script src="./standalone.js?v=20261221a"></script>
+  <script src="./config.js?v=20261221b"></script>
+  <script src="./lz-string.min.js?v=20261221b"></script>
+  <script src="./jspdf.umd.min.js?v=20261221b"></script>
+  <script src="./pdf.min.js?v=20261221b"></script>
+  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261221b';</script>
+  <script src="./contract.js?v=20261221b"></script>
+  <script src="./shared.js?v=20261221b"></script>
+  <script src="./standalone.js?v=20261221b"></script>
 </head>
 <body>
 <header class="appbar">
@@ -172,9 +172,15 @@
       page.appendChild(el('div', { class: 'notice warn-notice' }, [el('span', { text: 'You can look at this sheet, but Trello won\u2019t let you save it: you\u2019re not a member of this board, or you\u2019re on it as an Observer. Click Join board at the top of the board, or ask a board admin to make you a Member, then press Ctrl + F5. Preview still works.' })]));
     }
     if (meta.needsAuth && !meta.readOnly) {
-      page.appendChild(el('div', { class: 'notice' }, [
-        el('span', { text: 'One-time step: allow this Power-Up to read the contracts and attach the billing PDF.' }),
-        el('button', { class: 'btn sm', type: 'button', text: 'Allow', onclick: doAuthorize })
+      page.appendChild(el('div', { class: 'notice auth-notice' }, [
+        el('div', {}, [
+          el('span', { text: meta.authTried ? 'The sign-in didn\u2019t work yet. Click Reset Sign-in, then Allow in the Trello window.' : 'One-time step: allow this Power-Up to read the contracts and attach the billing PDF.' }),
+          meta.authWhy ? el('div', { class: 'auth-why', text: 'Details: ' + meta.authWhy }) : null
+        ]),
+        el('div', { class: 'auth-btns' }, [
+          el('button', { class: 'btn sm', type: 'button', text: 'Allow', onclick: doAuthorize }),
+          meta.authTried ? el('button', { class: 'btn sm', type: 'button', text: 'Reset Sign-in', onclick: function () { Swing.clearAuth(t).then(doAuthorize); } }) : null
+        ])
       ]));
     }
     if (view === 'job') renderJob(); else if (view === 'messages') renderMessages(); else renderMaterials();
@@ -242,7 +248,7 @@
       if (view === 'messages') render();
     }).catch(function (err) {
       msgs.list = msgs.list || [];
-      if (err && err.code === 'NOT_AUTHORIZED') meta.needsAuth = true; else msgs.err = (err && err.message) || 'Could not load the comments.';
+      if (err && err.code === 'NOT_AUTHORIZED') noteAuth(err); else msgs.err = (err && err.message) || 'Could not load the comments.';
       if (view === 'messages') render();
     });
   }
@@ -332,7 +338,7 @@
         msgs.busy = false; msgs.progress = '';
         // photos that already uploaded stay on the card; drop them from the list so they aren't sent twice
         msgs.photos = msgs.photos.slice(done.length);
-        if (err && err.code === 'NOT_AUTHORIZED') meta.needsAuth = true;
+        if (err && err.code === 'NOT_AUTHORIZED') noteAuth(err);
         else msgs.err = ((err && err.message) || 'Could not post the comment.') + (done.length ? ' (' + done.length + ' photo' + (done.length === 1 ? ' was' : 's were') + ' already attached to the card.)' : '');
         render();
       });
@@ -526,7 +532,7 @@
       cards.files = files; render(); return files;
     }).catch(function (err) {
       cards.files = [];
-      if (err && err.code === 'NOT_AUTHORIZED') { meta.needsAuth = true; }
+      if (err && err.code === 'NOT_AUTHORIZED') { noteAuth(err); }
       else { cards.msg = (err && err.message) || 'Could not list the PDFs on this card.'; cards.err = true; }
       render(); return [];
     });
@@ -546,7 +552,7 @@
         return openImport(att, res, n, total).then(next);
       }).catch(function (err) {
         cards.busy = '';
-        if (err && err.code === 'NOT_AUTHORIZED') { meta.needsAuth = true; render(); return; }
+        if (err && err.code === 'NOT_AUTHORIZED') { noteAuth(err); render(); return; }
         cards.msg = 'Could not read ' + (att.name || 'the PDF') + ': ' + ((err && err.message) || err); cards.err = true;
         render(); return next();
       });
@@ -731,7 +737,7 @@
       render();
     }).catch(function (err) {
       if (err && err.code === 'NOT_AUTHORIZED') {
-        meta.needsAuth = true; render();
+        noteAuth(err); render();
         setStatus('Saved. Tap \u201CAllow\u201D at the top to attach the PDF.', 'err');
       } else if (/not editable|scope|permission|unauthori[sz]ed|401|403/i.test((err && err.message) || '')) {
         meta.readOnly = true; render();
@@ -763,9 +769,11 @@
     if (!sheet.sections.length && fresh.length) return importFiles(fresh);
   }
 
+  function noteAuth(err) { meta.needsAuth = true; meta.authWhy = (err && err.why) || meta.authWhy || ''; }
   function doAuthorize() {
-    Swing.authorize(t).then(function () {
-      meta.needsAuth = false; render();
+    meta.authTried = true;
+    Swing.authorize(t).then(function () { return Swing.checkAuth(t); }).then(function () {
+      meta.needsAuth = false; meta.authWhy = ''; render();
       loadMessages();
       return findFiles().then(function (files) {
         if (!sheet.sections.length && files.length) return loadAllIfNew(files);
@@ -773,7 +781,9 @@
         setStatus('Connected.', 'ok');
       });
     }).catch(function (err) {
-      setStatus('Not connected: ' + ((err && err.message) || 'authorization was cancelled'), 'err');
+      if (err && err.code === 'NOT_AUTHORIZED') { noteAuth(err); render(); setStatus('Not connected yet. See the yellow note at the top.', 'err'); return; }
+      meta.authWhy = (err && err.message) || 'The Trello window was closed before Allow was clicked.'; meta.needsAuth = true; render();
+      setStatus('Not connected: ' + meta.authWhy, 'err');
     });
   }
 

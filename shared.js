@@ -518,10 +518,24 @@
   /* ---------- Trello REST (needs the one-time "Allow") ---------- */
   P.isAuthorized = function (t) { return t.getRestApi().isAuthorized().catch(function () { return false; }); };
   P.authorize = function (t) { return t.getRestApi().authorize({ scope: 'read,write', expiration: 'never' }); };
-  function notAuth() { var e = new Error('NOT_AUTHORIZED'); e.code = 'NOT_AUTHORIZED'; return e; }
+  /* Forget the saved sign-in (so Allow starts fresh) */
+  P.clearAuth = function (t) { var api = t.getRestApi(); return Promise.resolve(api.clearToken ? api.clearToken() : null).catch(function () {}); };
+  /* Check the saved sign-in really works with this Power-Up's API key */
+  P.checkAuth = function (t) {
+    return t.getRestApi().getToken().then(function (token) {
+      if (!token) throw notAuth('Trello did not return a sign-in. If a pop-up was blocked, allow pop-ups for trello.com and try again.');
+      return fetch('https://api.trello.com/1/members/me?fields=username&key=' + encodeURIComponent(CFG.appKey) + '&token=' + encodeURIComponent(token))
+        .then(function (res) { if (!res.ok) return authFail(res, 'Checking your sign-in'); return res.json(); });
+    });
+  };
+  /* why = what Trello said, shown in the yellow bar so a stuck sign-in can be diagnosed */
+  function notAuth(why) { var e = new Error('NOT_AUTHORIZED'); e.code = 'NOT_AUTHORIZED'; e.why = why || ''; return e; }
+  function authFail(res, what) {
+    return res.text().catch(function () { return ''; }).then(function (txt) { throw notAuth(what + ': Trello answered ' + res.status + (txt ? ' \u201C' + String(txt).slice(0, 120) + '\u201D' : '')); });
+  }
   function rest(t) {
     return Promise.all([t.getRestApi().getToken(), t.card('id')]).then(function (r) {
-      if (!r[0]) throw notAuth();
+      if (!r[0]) throw notAuth('No Trello sign-in is saved in this browser yet.');
       return { token: r[0], cardId: r[1].id, auth: 'key=' + encodeURIComponent(CFG.appKey) + '&token=' + encodeURIComponent(r[0]) };
     });
   }
@@ -566,7 +580,7 @@
     return rest(t).then(function (c) {
       return fetch('https://api.trello.com/1/cards/' + c.cardId + '/actions?filter=commentCard&limit=200&fields=data,date,idMemberCreator&memberCreator_fields=fullName,initials,username&' + c.auth)
         .then(function (res) {
-          if (res.status === 401) throw notAuth();
+          if (res.status === 401) return authFail(res, 'Reading the comments');
           if (!res.ok) throw new Error('Could not read the comments (' + res.status + ')');
           return res.json();
         })
@@ -583,7 +597,7 @@
       var body = new URLSearchParams(); body.append('text', text);
       return fetch('https://api.trello.com/1/cards/' + c.cardId + '/actions/comments?' + c.auth, { method: 'POST', body: body })
         .then(function (res) {
-          if (res.status === 401) throw notAuth();
+          if (res.status === 401) return authFail(res, 'Posting the comment');
           if (!res.ok) return res.text().then(function (m) { throw new Error('Trello refused the comment: ' + m); });
           return res.json();
         });
@@ -624,7 +638,7 @@
         fd.append('file', f, name);
         return fetch('https://api.trello.com/1/cards/' + c.cardId + '/attachments', { method: 'POST', body: fd })
           .then(function (res) {
-            if (res.status === 401) throw notAuth();
+            if (res.status === 401) return authFail(res, 'Attaching a photo');
             if (!res.ok) return res.text().then(function (m) { throw new Error('Trello refused the photo ' + name + ': ' + m); });
             return res.json();
           });
@@ -658,7 +672,7 @@
       fd.append('file', blob, filename.replace(/,/g, '').replace(/\s+/g, ' '));
       return fetch('https://api.trello.com/1/cards/' + c.cardId + '/attachments', { method: 'POST', body: fd })
         .then(function (res) {
-          if (res.status === 401) throw notAuth();
+          if (res.status === 401) return authFail(res, 'Attaching the billing PDF');
           if (!res.ok) return res.text().then(function (m) { throw new Error('Trello refused the PDF: ' + m); });
           return res.json();
         })
@@ -692,7 +706,7 @@
     return rest(t).then(function (c) {
       return fetch('https://api.trello.com/1/cards/' + c.cardId + '/attachments?fields=id,name,fileName,url,mimeType,date,bytes,isUpload&' + c.auth)
         .then(function (res) {
-          if (res.status === 401) throw notAuth();
+          if (res.status === 401) return authFail(res, 'Listing the files on this card');
           if (!res.ok) throw new Error('Could not list the files on this card');
           return res.json();
         })

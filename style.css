@@ -384,3 +384,6 @@ body.modal-open { overflow: hidden; }
 /* the Red Folder button on the card */
 .btn.red-folder { background: #c62828; color: #fff; border-color: #c62828; font-weight: 700; }
 .btn.red-folder:hover { background: #a91f1f; border-color: #a91f1f; }
+.auth-notice { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.auth-why { font-size: 12px; color: #6b4700; margin-top: 4px; word-break: break-word; }
+.auth-btns { display: flex; gap: 6px; flex: none; }

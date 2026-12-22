@@ -90,7 +90,8 @@
       return {
         isAuthorized: function () { return Promise.resolve(!!token()); },
         authorize: signIn,
-        getToken: function () { return Promise.resolve(token()); }
+        getToken: function () { return Promise.resolve(token()); },
+        clearToken: function () { try { localStorage.removeItem('swingTrelloToken'); } catch (e) {} return Promise.resolve(); }
       };
     },
     closeModal: function () {
