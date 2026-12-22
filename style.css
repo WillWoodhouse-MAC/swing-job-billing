@@ -378,3 +378,9 @@ body.modal-open { overflow: hidden; }
 .msg-photos { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 .photo-link { display: inline-block; font-size: 13px; padding: 4px 10px; border-radius: 999px; background: #eef3ea; color: #23452a; text-decoration: none; font-weight: 600; }
 .photo-link:hover { background: #dfe9da; }
+
+.group-row { padding: 10px 16px 4px; font-size: 11px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: var(--green-label, #2f5a33); background: #fbfaf6; border-bottom: 1px solid #efede6; }
+
+/* the Red Folder button on the card */
+.btn.red-folder { background: #c62828; color: #fff; border-color: #c62828; font-weight: 700; }
+.btn.red-folder:hover { background: #a91f1f; border-color: #a91f1f; }

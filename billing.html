@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Swing Job Billing</title>
-  <link rel="stylesheet" href="./style.css?v=20261218b">
+  <link rel="stylesheet" href="./style.css?v=20261221a">
   <script src="https://p.trellocdn.com/power-up.min.js" crossorigin="anonymous"></script>
   <script>window.TrelloPowerUp || document.write('<script src="https://p.trello.com/power-up.min.js"><\/script>');</script>
-  <script src="./config.js?v=20261218b"></script>
-  <script src="./lz-string.min.js?v=20261218b"></script>
-  <script src="./jspdf.umd.min.js?v=20261218b"></script>
-  <script src="./pdf.min.js?v=20261218b"></script>
-  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261218b';</script>
-  <script src="./contract.js?v=20261218b"></script>
-  <script src="./shared.js?v=20261218b"></script>
-  <script src="./standalone.js?v=20261218b"></script>
+  <script src="./config.js?v=20261221a"></script>
+  <script src="./lz-string.min.js?v=20261221a"></script>
+  <script src="./jspdf.umd.min.js?v=20261221a"></script>
+  <script src="./pdf.min.js?v=20261221a"></script>
+  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261221a';</script>
+  <script src="./contract.js?v=20261221a"></script>
+  <script src="./shared.js?v=20261221a"></script>
+  <script src="./standalone.js?v=20261221a"></script>
 </head>
 <body>
 <header class="appbar">
@@ -90,7 +90,12 @@
   /* Unit: dropdown of known units, or "Custom…" to type any unit */
   function unitSelect(m) {
     var wrap = el('div', { class: 'unit-wrap' });
-    function units() { var u = Swing.allUnits(bank, null); if (m.u && u.indexOf(m.u) < 0) u = [m.u].concat(u); return u; }
+    function units() {
+      var own = Swing.sageUnits(sage, m.d), u = Swing.allUnits(bank, null).filter(function (x) { return own.indexOf(x) < 0; });
+      u = own.concat(u);
+      if (m.u && u.indexOf(m.u) < 0) u = [m.u].concat(u);
+      return u;
+    }
     function showSelect() {
       wrap.textContent = '';
       var s = el('select', { class: 'cell unit', 'aria-label': 'Unit' });
@@ -101,7 +106,11 @@
       s.classList.toggle('blank', !m.u);
       s.addEventListener('change', function () {
         if (s.value === '__custom') { m.u = ''; touch(); showInput(true); return; }
-        m.u = s.value; s.classList.toggle('blank', !m.u); touch();
+        m.u = s.value; s.classList.toggle('blank', !m.u);
+        // the same material in another unit is a different Sage part
+        var hit = Swing.matchSage(sage, m.d, m.u, true);
+        if (hit && hit.unit === m.u) m.pn = hit.part;
+        touch(); if (m._onUnit) m._onUnit();
       });
       wrap.appendChild(s);
     }
@@ -413,12 +422,14 @@
       }
       var name = input(m, 'd', { class: 'cell name', list: 'matList', placeholder: 'Material', 'aria-label': 'Material' }, function () { if (row) refreshFlag(); });
       var unitBox = el('div', { class: 'm-unit' }, [unitSelect(m)]);
-      var ccBox = input(m, 'cc', { class: 'cell cc', inputmode: 'numeric', placeholder: '\u2014', 'aria-label': 'Cost code' });
+      var ccBox = input(m, 'pn', { class: 'cell cc', inputmode: 'numeric', placeholder: '\u2014', 'aria-label': 'Part number' });
+      m._onUnit = function () { ccBox.value = m.pn || ''; refreshFlag(); };
       // Picking a material from the Sage list fills in its unit and cost code
       name.addEventListener('change', function () {
         var hit = Swing.matchSage(sage, m.d, m.u, true);
         if (!hit) return;
-        m.d = hit.name; name.value = hit.name; m.u = hit.unit; m.cc = hit.cc; ccBox.value = hit.cc;
+        // a material picked from the Sage list brings its unit (which can still be changed) and part number
+        m.d = hit.name; name.value = hit.name; m.u = hit.unit; m.pn = hit.part; ccBox.value = hit.part;
         unitBox.textContent = ''; unitBox.appendChild(unitSelect(m)); touch(); refreshFlag();
       });
       name.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addBtn.click(); } });
@@ -448,7 +459,16 @@
       return wrap;
     }
     if (!sec.items.length) sec.items.push(Swing.newItem());
-    sec.items.forEach(itemRow);
+    // grouped by part class, alphabetical within each group (blank new lines stay at the bottom)
+    sec.items = Swing.sortItems(sec.items, sage);
+    var lastPc = null;
+    sec.items.forEach(function (m) {
+      if (sage && (m.d || '').trim()) {
+        var pc = Swing.partClass(sage, m) || (Swing.inSage(sage, m) ? 'Other' : 'Not in Sage list');
+        if (pc !== lastPc) { rows.appendChild(el('div', { class: 'group-row', text: /^\d/.test(pc) ? 'Part class ' + pc : pc })); lastPc = pc; }
+      }
+      itemRow(m);
+    });
     var addBtn = el('button', { class: 'add-mat', type: 'button', text: '+  Add Material', onclick: function () {
       var m = Swing.newItem(); sec.items.push(m); touch();
       itemRow(m).querySelector('.name').focus();
@@ -475,7 +495,7 @@
     page.appendChild(el('section', { class: 'panel' }, [
       head,
       el('div', { class: 'table' }, [
-        el('div', { class: 'tr th bill-grid' }, [el('span', { text: 'Material' }), el('span', { text: 'Unit' }), el('span', { text: 'Cost Code' }), el('span', { class: 'r', text: 'Contract' }), el('span', { class: 'c', text: 'Billed' }), el('span')]),
+        el('div', { class: 'tr th bill-grid' }, [el('span', { text: 'Material' }), el('span', { text: 'Unit' }), el('span', { text: 'Part #' }), el('span', { class: 'r', text: 'Contract' }), el('span', { class: 'c', text: 'Billed' }), el('span')]),
         rows
       ]),
       el('div', { class: 'loc-foot' }, [addBtn]),
@@ -555,8 +575,8 @@
       var picks = res.found.map(function (f) {
         var hit = Swing.matchSage(sage, f.d, f.u);
         // Lines that match the Sage list are ticked; anything else starts unticked (when the list is loaded)
-        return hit ? { on: true, q: f.q, u: hit.unit, d: hit.name, cc: hit.cc, raw: f.raw, sure: true }
-                   : { on: sage ? false : f.sure, q: f.q, u: f.u, d: f.d, cc: '', raw: f.raw, sure: sage ? false : f.sure };
+        return hit ? { on: true, q: f.q, u: hit.unit, d: hit.name, pn: hit.part, raw: f.raw, sure: true }
+                   : { on: sage ? false : f.sure, q: f.q, u: f.u, d: f.d, pn: '', raw: f.raw, sure: sage ? false : f.sure };
       });
       // The same material (name + unit) listed in several parts of one contract is billed as one line, quantities added
       var merged = [], byKey = {};
@@ -589,13 +609,13 @@
         function refreshBadge() {
           var on = sage && Swing.inSage(sage, p);
           badge.className = 'badge ' + (on ? 'ok' : 'no');
-          badge.textContent = !sage ? '' : on ? 'Sage \u00B7 ' + (p.cc || 'no cost code') : 'Not in Sage list';
+          badge.textContent = !sage ? '' : on ? 'Sage \u00B7 Part ' + (p.pn || '?') : 'Not in Sage list';
         }
         var d = el('input', { class: 'cell strong', value: p.d, list: 'matList', placeholder: 'Material', 'aria-label': 'Material',
           oninput: function () { p.d = d.value; refreshCount(); refreshBadge(); },
           onchange: function () {
             var hit = Swing.matchSage(sage, p.d, p.u, true);
-            if (hit) { p.d = hit.name; p.u = hit.unit; p.cc = hit.cc; d.value = hit.name; u.value = hit.unit; if (!p.on) { p.on = true; cb.checked = true; r.classList.remove('off'); refreshCount(); } }
+            if (hit) { p.d = hit.name; p.u = hit.unit; p.pn = hit.part; d.value = hit.name; u.value = hit.unit; if (!p.on) { p.on = true; cb.checked = true; r.classList.remove('off'); refreshCount(); } }
             refreshBadge();
           } });
         r = el('div', { class: 'pick' + (p.on ? '' : ' off') }, [
@@ -617,7 +637,7 @@
         rawList.appendChild(el('div', { class: 'raw-line' }, [
           el('span', { text: ln.replace(/\t/g, '   ') }),
           el('button', { class: 'btn xs', type: 'button', text: '+ Add', onclick: function (e) {
-            var p = { on: true, q: '', u: '', cc: '', d: ln.replace(/\t/g, ' ').replace(/\s+/g, ' ').trim(), raw: ln.replace(/\t/g, ' '), sure: true };
+            var p = { on: true, q: '', u: '', pn: '', d: ln.replace(/\t/g, ' ').replace(/\s+/g, ' ').trim(), raw: ln.replace(/\t/g, ' '), sure: true };
             picks.push(p); listSure.appendChild(pickRow(p)); refreshCount();
             e.target.disabled = true; e.target.textContent = 'Added';
           } })
@@ -630,11 +650,11 @@
         var sec = target || Swing.newSection(null);
         var items = opts.replace ? [] : Swing.cleanSectionItems(sec);
         chosen.forEach(function (p) {
-          var d = p.d.trim(), u = (p.u || '').trim(), q = String(p.q || '').trim(), cc = String(p.cc || '').trim();
-          if (!cc) { var hit0 = Swing.matchSage(sage, d, u, true); if (hit0) cc = hit0.cc; }
+          var d = p.d.trim(), u = (p.u || '').trim(), q = String(p.q || '').trim(), pn = String(p.pn || '').trim();
+          var hit0 = Swing.matchSage(sage, d, u, true); if (hit0 && (!pn || hit0.unit === u)) pn = hit0.part;
           var hit = items.filter(function (m) { return (m.d || '').trim().toLowerCase() === d.toLowerCase() && (m.u || '').trim().toLowerCase() === u.toLowerCase(); })[0];
-          if (hit) { var wasSame = Swing.change(hit) === 'same' || !String(hit.q).trim(); hit.cq = q; if (wasSame) hit.q = q; if (cc) hit.cc = cc; }
-          else items.push({ d: d, u: u, cc: cc, q: q, cq: q });
+          if (hit) { var wasSame = Swing.change(hit) === 'same' || !String(hit.q).trim(); hit.cq = q; if (wasSame) hit.q = q; if (pn) hit.pn = pn; }
+          else items.push({ d: d, u: u, pn: pn, q: q, cq: q });
         });
         sec.items = items;
         sec.contract = { id: att.id, name: att.name || att.fileName, at: whenStr(), local: !!att.local };
@@ -683,7 +703,7 @@
     var d = JSON.parse(JSON.stringify(sheet));
     d.sections = d.sections.map(function (sec) {
       sec.items = Swing.cleanSectionItems(sec).map(function (m) {
-        return { d: (m.d || '').trim(), u: (m.u || '').trim(), cc: String(m.cc == null ? '' : m.cc).trim(), q: String(m.q == null ? '' : m.q).trim(), cq: String(m.cq == null ? '' : m.cq).trim(), n: (m.n || '').trim() };
+        return { d: (m.d || '').trim(), u: (m.u || '').trim(), pn: String(m.pn == null ? '' : m.pn).trim(), q: String(m.q == null ? '' : m.q).trim(), cq: String(m.cq == null ? '' : m.cq).trim(), n: (m.n || '').trim() };
       });
       return sec;
     }).filter(function (sec) { return sec.items.length || sec.contract || (sec.notes || '').trim() || (sec.title || '').trim(); });
@@ -821,6 +841,7 @@
       sheet.completed = cardDue; sheet.completedAuto = true;
     }
     sheet.costCode = f[String(CFG.costCodeField || 'Cost Code').toLowerCase()] || sheet.costCode || '';
+    Swing.fillParts(sheet, sage);
     fillDatalists(); render();
     if (!meta.needsAuth) {
       findFiles().then(function (files) { if (!saved) loadAllIfNew(files); });

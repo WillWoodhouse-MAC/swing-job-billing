@@ -5,7 +5,7 @@ import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 const DOC_ID = process.env.CODA_DOC_ID || 'h16qsKYD7b';               // from the doc link: ..._dh16qsKYD7b
 const TABLE = process.env.CODA_TABLE || 'Sage Material List';          // table name (or its id)
 const TABLE_ID_HINT = 'uEpEsoZ';                                       // from the link: #_luEpEsoZ
-const COLS = { part: 'Part number', name: 'Display Name', unit: 'Unit', cc: 'Cost code' };
+const COLS = { part: 'Part number', name: 'Display Name', unit: 'Unit', cc: 'Cost code', pc: 'Part class' };
 const BASES = [process.env.CODA_API_BASE, 'https://coda.io/apis/v1', 'https://docs.superhuman.com/apis/v1'].filter(Boolean);
 const TOKEN = process.env.CODA_API_TOKEN;
 if (!TOKEN) { console.error('CODA_API_TOKEN secret is missing.'); process.exit(1); }
@@ -37,7 +37,7 @@ do {
     const v = r.values || {};
     const name = String(v[COLS.name] ?? '').trim();
     if (!name) continue;
-    items.push({ part: String(v[COLS.part] ?? '').trim(), name, unit: String(v[COLS.unit] ?? '').trim(), cc: String(v[COLS.cc] ?? '').trim() });
+    items.push({ part: String(v[COLS.part] ?? '').trim(), name, unit: String(v[COLS.unit] ?? '').trim(), cc: String(v[COLS.cc] ?? '').trim(), pc: String(v[COLS.pc] ?? '').trim() });
   }
   pageToken = page.nextPageToken || '';
 } while (pageToken);

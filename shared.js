@@ -9,8 +9,8 @@
   var P = {};
 
   /* item: d = material, u = unit, q = quantity used (billed), cq = quantity on the contract ('' if added by hand) */
-  /* cc = cost code (from the Sage Material List when the material is on it) */
-  P.newItem = function () { return { d: '', u: '', cc: '', q: '', cq: '', n: '' }; };
+  /* pn = Sage part number (from the Sage Material List when the material is on it) */
+  P.newItem = function () { return { d: '', u: '', pn: '', q: '', cq: '', n: '' }; };
 
   /* ---------- Sage Material List (materials.json, copied from Coda every hour) ---------- */
   P.loadSage = function () {
@@ -43,6 +43,40 @@
     });
     return score >= 0.75 ? best : null;
   };
+  /* The Sage row for a line: by part number first, then by name + unit */
+  P.sageRow = function (sage, m) {
+    if (!sage) return null;
+    if (m.pn) { var byPart = sage.items.filter(function (r) { return String(r.part) === String(m.pn); })[0]; if (byPart) return byPart; }
+    return P.matchSage(sage, m.d, m.u, true);
+  };
+  /* Units a material comes in, from the Sage list (Debris Removal: Cu/yd, Load, Semi Ld., Ton) */
+  P.sageUnits = function (sage, name) {
+    if (!sage || !name) return [];
+    var k = nameKey(name), out = [];
+    sage.items.forEach(function (r) { if (nameKey(r.name) === k && r.unit && out.indexOf(r.unit) < 0) out.push(r.unit); });
+    return out;
+  };
+  /* Fill in missing part numbers from the Sage list (sheets saved before part numbers were used) */
+  P.fillParts = function (sheet, sage) {
+    if (!sage) return;
+    (sheet.sections || []).forEach(function (sec) {
+      (sec.items || []).forEach(function (m) { if (!m.pn && (m.d || '').trim()) { var r = P.matchSage(sage, m.d, m.u, true); if (r) m.pn = r.part; } });
+    });
+  };
+  /* Part class for grouping ('' when unknown) */
+  P.partClass = function (sage, m) { var r = P.sageRow(sage, m); return r && r.pc ? String(r.pc) : ''; };
+  /* Group by part class (numeric order), then alphabetical by material; lines not on the Sage list last */
+  P.sortItems = function (items, sage) {
+    function key(m) {
+      var pc = P.partClass(sage, m), n = parseFloat(pc);
+      return { known: pc ? 0 : 1, num: isNaN(n) ? Infinity : n, pc: pc, d: (m.d || '').trim().toLowerCase(), blank: (m.d || '').trim() ? 0 : 1 };
+    }
+    return items.slice().sort(function (a, b) {
+      var A = key(a), B = key(b);
+      return A.blank - B.blank || A.known - B.known || A.num - B.num || (A.pc < B.pc ? -1 : A.pc > B.pc ? 1 : 0) || (A.d < B.d ? -1 : A.d > B.d ? 1 : 0);
+    });
+  };
+
   /* Is this line's material on the Sage list as written? */
   P.inSage = function (sage, m) {
     if (!sage || !(m.d || '').trim()) return true;
@@ -134,12 +168,12 @@
 
   /* Sheets are stored compactly (Trello allows ~4,000 characters per card): materials become short arrays */
   function packSheet(d) {
-    return { v: 2, c: d.customer || '', a: d.address || '', ci: d.city || '', j: d.job || '', s: d.service || '', k: d.costCode || '',
+    return { v: 3, c: d.customer || '', a: d.address || '', ci: d.city || '', j: d.job || '', s: d.service || '', k: d.costCode || '',
       f: d.foreman || '', fa: d.foremanAuto ? 1 : 0, cd: d.completed || '', cda: d.completedAuto ? 1 : 0, y: d.year || '', n: d.notes || '', ts: d.ts || 0, up: d.updated || '', by: d.by || '', p: d.pdfId || '',
       x: (d.sections || []).map(function (sec) {
         var c = sec.contract;
         return [c ? c.id : '', c ? c.name : '', c ? (c.at || '') : '', sec.title || '', sec.notes || '',
-          (sec.items || []).map(function (m) { return (function (a) { if ((m.n || '').trim()) a.push(m.n.trim()); return a; })([m.d || '', m.u || '', m.cc || '', String(m.q == null ? '' : m.q), String(m.cq == null ? '' : m.cq)]); })];
+          (sec.items || []).map(function (m) { return (function (a) { if ((m.n || '').trim()) a.push(m.n.trim()); return a; })([m.d || '', m.u || '', m.pn || '', String(m.q == null ? '' : m.q), String(m.cq == null ? '' : m.cq)]); })];
       }) };
   }
   function unpackSheet(o) {
@@ -149,7 +183,7 @@
       year: o.y, notes: o.n, ts: o.ts, updated: o.up, by: o.by, pdfId: o.p,
       sections: o.x.map(function (r) {
         return { contract: r[0] || r[1] ? { id: r[0], name: r[1], at: r[2], local: /^local-/.test(r[0]) } : null, title: r[3], notes: r[4],
-          items: (r[5] || []).map(function (a) { return { d: a[0], u: a[1], cc: a[2], q: a[3], cq: a[4], n: a[5] || '' }; }) };
+          items: (r[5] || []).map(function (a) { return { d: a[0], u: a[1], pn: o.v >= 3 ? a[2] : '', q: a[3], cq: a[4], n: a[5] || '' }; }) };
       }) };
   }
   P.encodeSheet = function (d) { return P.encode(packSheet(d)); };
@@ -378,7 +412,7 @@
       font('bold', 7.5); color(MUTED);
       doc.text('MATERIAL', M + 8, y + 11, { charSpace: 0.6 });
       doc.text('UNIT', UX, y + 11, { charSpace: 0.6 });
-      doc.text('COST CODE', CCX, y + 11, { charSpace: 0.6 });
+      doc.text('PART #', CCX, y + 11, { charSpace: 0.6 });
       doc.text(qtyLabel1, CQ, y + 11, { align: 'right', charSpace: 0.6 });
       doc.text(qtyLabel2, BQ, y + 11, { align: 'right', charSpace: 0.6 });
       y += 16;
@@ -396,7 +430,7 @@
     var sections = (d.sections || []).filter(function (sec) { return P.cleanSectionItems(sec).length || (sec.notes || '').trim() || sec.contract; });
     if (!sections.length) { font('italic', 10); color(MUTED); doc.text('No materials listed.', M + 8, y + 14); y += 26; }
     sections.forEach(function (sec, si) {
-      var items = P.cleanSectionItems(sec);
+      var items = P.sortItems(P.cleanSectionItems(sec), sage);
       var title = P.sectionTitle(sec);
       var changed = items.filter(function (m) { return P.change(m) !== 'same'; }).length;
       var sub = items.length + (items.length === 1 ? ' material' : ' materials') + (changed ? '  \u00B7  ' + changed + ' changed' : '');
@@ -408,9 +442,16 @@
       sectionBar(si + 1, title, sub, false);
       tableHead('CONTRACT', 'BILLED');
       if (!items.length) { font('italic', 10); color(MUTED); doc.text('No materials in this section.', M + 8, y + 14); y += 26; }
+      var lastPc = null;
       items.forEach(function (m, k) {
         var ch = P.change(m), note = rowNote(m), dl = rowLines(m), rh = rowH(m);
-        if (y + rh > BOTTOM) { newPage(); sectionBar(si + 1, title, sub, true); tableHead('CONTRACT', 'BILLED'); }
+        var pc = sage ? (P.partClass(sage, m) || (P.inSage(sage, m) ? 'Other' : 'Not in Sage list')) : null;
+        if (y + rh + (pc !== lastPc ? 16 : 0) > BOTTOM) { newPage(); sectionBar(si + 1, title, sub, true); tableHead('CONTRACT', 'BILLED'); lastPc = null; }
+        if (pc && pc !== lastPc) {
+          font('bold', 7.5); color(GREEN);
+          doc.text((/^\d/.test(pc) ? 'PART CLASS ' + pc : pc.toUpperCase()), M + 8, y + 11, { charSpace: 0.6 });
+          y += 16; lastPc = pc;
+        }
         if (note) { fill(AMBER_BG); doc.rect(M, y, CW, rh, 'F'); }
         else if (k % 2 === 1) { fill(SOFT); doc.rect(M, y, CW, rh, 'F'); }
         font('normal', 11); color(INK); dl.forEach(function (ln, j) { doc.text(ln, M + 8, y + 14 + j * 13); });
@@ -418,7 +459,7 @@
         var ln = lineNote(m);
         if (ln.length) { var ny = y + rh - ln.length * 12 - 4; font('italic', 9.5); color(INK); ln.forEach(function (t2, j) { doc.text(t2, M + 16, ny + 9 + j * 12); }); }
         font('normal', 10.5); color(MUTED); doc.text(wrap(m.u || '', CCX - UX - 8)[0] || '', UX, y + 14);
-        doc.text(String(m.cc || ''), CCX, y + 14);
+        doc.text(String(m.pn || ''), CCX, y + 14);
         doc.text(isNaN(P.num(m.cq)) ? '\u2014' : String(m.cq), CQ, y + 14, { align: 'right' });
         font('bold', 11); color(ch === 'same' ? INK : AMBER); doc.text(String(m.q === '' || m.q == null ? '\u2014' : m.q), BQ, y + 14, { align: 'right' });
         y += rh;
@@ -434,13 +475,13 @@
     if (withItems.length > 1) {
       var tot = {}, order = [];
       P.cleanItems(d).forEach(function (m) {
-        var k = [(m.d || '').trim().toLowerCase(), (m.u || '').trim().toLowerCase(), String(m.cc || '').trim()].join('|');
-        if (!tot[k]) { tot[k] = { d: m.d, u: m.u, cc: m.cc, q: 0, cq: 0, hasCq: false }; order.push(k); }
+        var k = [(m.d || '').trim().toLowerCase(), (m.u || '').trim().toLowerCase(), String(m.pn || '').trim()].join('|');
+        if (!tot[k]) { tot[k] = { d: m.d, u: m.u, pn: m.pn, q: 0, cq: 0, hasCq: false }; order.push(k); }
         var q = P.num(m.q), cq = P.num(m.cq);
         if (!isNaN(q)) tot[k].q += q;
         if (!isNaN(cq)) { tot[k].cq += cq; tot[k].hasCq = true; }
       });
-      order.sort(function (a, b) { return a < b ? -1 : 1; });
+      order = P.sortItems(order.map(function (k) { var o = tot[k]; o._k = k; return o; }), sage).map(function (o) { return o._k; });
       need(40 + ROW * 3);
       y += 6;
       font('bold', 10); color(GREEN); doc.text('MATERIAL TOTALS  (ALL SECTIONS)', M, y + 10, { charSpace: 0.8 });
@@ -453,7 +494,7 @@
         if (n % 2 === 1) { fill(SOFT); doc.rect(M, y, CW, rh, 'F'); }
         font('normal', 11); color(INK); dl.forEach(function (ln, j) { doc.text(ln, M + 8, y + 14 + j * 13); });
         font('normal', 10.5); color(MUTED); doc.text(wrap(m.u || '', CCX - UX - 8)[0] || '', UX, y + 14);
-        doc.text(String(m.cc || ''), CCX, y + 14);
+        doc.text(String(m.pn || ''), CCX, y + 14);
         doc.text(m.hasCq ? P.fmt(m.cq) : '\u2014', CQ, y + 14, { align: 'right' });
         font('bold', 11); color(INK); doc.text(P.fmt(m.q), BQ, y + 14, { align: 'right' });
         y += rh; stroke(LINE); doc.setLineWidth(0.5); doc.line(M, y, R, y);
