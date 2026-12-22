@@ -542,7 +542,9 @@
 
   /* ---------- Copy of the sheet in the card description (link that opens it on a phone) ---------- */
   P.summaryMarkdown = function (d, cardId, withData) {
-    return '[' + (CFG.phoneLinkText || 'Swing Job Billing Sheet') + '](' + P.phoneUrl(cardId, withData ? P.encodeSheet(d) : '') + ')';
+    // the link in the card description reads "Red Folder" (an older config.js may still say "Swing Job Billing Sheet")
+    var text = CFG.phoneLinkText && CFG.phoneLinkText !== 'Swing Job Billing Sheet' ? CFG.phoneLinkText : 'Red Folder';
+    return '[' + text + '](' + P.phoneUrl(cardId, withData ? P.encodeSheet(d) : '') + ')';
   };
   var LINK_RE = /\[[^\]\n]*\]\((?:https?:\/\/[^)\s]*billing\.html\?card=[^)\s]*)(?:\s+"[^"]*")?\)/g;
   var BARE_RE = /https?:\/\/\S*billing\.html\?card=\S*/g;

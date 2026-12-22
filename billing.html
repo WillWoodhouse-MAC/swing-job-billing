@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Swing Job Billing</title>
-  <link rel="stylesheet" href="./style.css?v=20261221b">
+  <link rel="stylesheet" href="./style.css?v=20261221d">
   <script src="https://p.trellocdn.com/power-up.min.js" crossorigin="anonymous"></script>
   <script>window.TrelloPowerUp || document.write('<script src="https://p.trello.com/power-up.min.js"><\/script>');</script>
-  <script src="./config.js?v=20261221b"></script>
-  <script src="./lz-string.min.js?v=20261221b"></script>
-  <script src="./jspdf.umd.min.js?v=20261221b"></script>
-  <script src="./pdf.min.js?v=20261221b"></script>
-  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261221b';</script>
-  <script src="./contract.js?v=20261221b"></script>
-  <script src="./shared.js?v=20261221b"></script>
-  <script src="./standalone.js?v=20261221b"></script>
+  <script src="./config.js?v=20261221d"></script>
+  <script src="./lz-string.min.js?v=20261221d"></script>
+  <script src="./jspdf.umd.min.js?v=20261221d"></script>
+  <script src="./pdf.min.js?v=20261221d"></script>
+  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261221d';</script>
+  <script src="./contract.js?v=20261221d"></script>
+  <script src="./shared.js?v=20261221d"></script>
+  <script src="./standalone.js?v=20261221d"></script>
 </head>
 <body>
 <header class="appbar">
@@ -224,6 +224,66 @@
   }
 
   /* ----- the PDFs on the card ----- */
+  /* ---------- material suggestions: every Sage size, e.g. "Green Velvet Boxwood · 30" BB · Part 5301" ---------- */
+  var sugBox = null, sugState = null;
+  function closeSuggest() { if (sugBox) { sugBox.remove(); sugBox = null; sugState = null; } }
+  window.addEventListener('scroll', closeSuggest, true);
+  window.addEventListener('resize', closeSuggest);
+  function suggestRows(q) {
+    var words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length || (words.length === 1 && words[0].length < 2)) return [];
+    var rows = [];
+    function hit(name) { var n = name.toLowerCase(); return words.every(function (w) { return n.indexOf(w) >= 0; }); }
+    (sage ? sage.items : []).forEach(function (r) { if (hit(r.name)) rows.push({ name: r.name, unit: r.unit, part: r.part, sage: true }); });
+    var known = {}; rows.forEach(function (r) { known[r.name.toLowerCase()] = 1; });
+    ((bank && bank.mats) || []).concat(CFG.materials || []).forEach(function (n) { if (!known[n.toLowerCase()] && hit(n)) { rows.push({ name: n, unit: '', part: '', sage: false }); known[n.toLowerCase()] = 1; } });
+    var first = words[0];
+    rows.sort(function (a, b) {
+      var A = a.name.toLowerCase(), B = b.name.toLowerCase();
+      var sa = A.indexOf(first) === 0 ? 0 : 1, sb = B.indexOf(first) === 0 ? 0 : 1;
+      return sa - sb || (A < B ? -1 : A > B ? 1 : 0) || (a.unit < b.unit ? -1 : 1);
+    });
+    return rows.slice(0, 60);
+  }
+  /* Attach the list to a material box; onPick({name, unit, part}) when one is clicked or chosen with Enter */
+  function attachSuggest(box, onPick) {
+    function show() {
+      closeSuggest();
+      var rows = suggestRows(box.value);
+      if (!rows.length) return;
+      var rect = box.getBoundingClientRect();
+      sugBox = el('div', { class: 'suggest', role: 'listbox' });
+      sugBox.style.left = rect.left + 'px'; sugBox.style.top = (rect.bottom + 2) + 'px';
+      sugBox.style.width = Math.max(rect.width, 380) + 'px';
+      sugState = { rows: rows, i: -1, box: box, pick: onPick };
+      rows.forEach(function (r, i) {
+        var item = el('div', { class: 'sug-row', role: 'option' }, [
+          el('span', { class: 'sug-name', text: r.name }),
+          el('span', { class: 'sug-meta', text: r.sage ? [r.unit, r.part ? 'Part ' + r.part : ''].filter(Boolean).join(' \u00B7 ') : 'Not in Sage list' })
+        ]);
+        item.addEventListener('mousedown', function (e) { e.preventDefault(); choose(i); });
+        sugBox.appendChild(item);
+      });
+      document.body.appendChild(sugBox);
+    }
+    function choose(i) { var st = sugState; if (!st) return; var r = st.rows[i]; closeSuggest(); st.pick(r); }
+    function mark(i) {
+      if (!sugState) return;
+      sugState.i = Math.max(0, Math.min(sugState.rows.length - 1, i));
+      Array.prototype.forEach.call(sugBox.children, function (c, k) { c.classList.toggle('on', k === sugState.i); if (k === sugState.i) c.scrollIntoView({ block: 'nearest' }); });
+    }
+    box.addEventListener('input', show);
+    box.addEventListener('focus', function () { if (box.value.trim().length >= 2) show(); });
+    box.addEventListener('blur', function () { setTimeout(function () { if (sugState && sugState.box === box) closeSuggest(); }, 120); });
+    box.addEventListener('keydown', function (e) {
+      if (!sugState || sugState.box !== box) return;
+      if (e.key === 'ArrowDown') { e.preventDefault(); e.stopImmediatePropagation(); mark(sugState.i + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopImmediatePropagation(); mark(sugState.i - 1); }
+      else if (e.key === 'Enter' && sugState.i >= 0) { e.preventDefault(); e.stopImmediatePropagation(); choose(sugState.i); }
+      else if (e.key === 'Escape') { closeSuggest(); }
+    });
+  }
+
   function completedHint() {
     var tick = cardDone ? 'Marked complete \u2713' : 'Not marked complete yet';
     if (sheet.completedAuto && cardDue && sheet.completed === cardDue) return 'From the card\u2019s due date \u00B7 ' + tick;
@@ -426,7 +486,7 @@
         flag.textContent = txt;
         refreshMeta();
       }
-      var name = input(m, 'd', { class: 'cell name', list: 'matList', placeholder: 'Material', 'aria-label': 'Material' }, function () { if (row) refreshFlag(); });
+      var name = input(m, 'd', { class: 'cell name', autocomplete: 'off', placeholder: 'Type to search, e.g. boxwood', 'aria-label': 'Material' }, function () { if (row) refreshFlag(); });
       var unitBox = el('div', { class: 'm-unit' }, [unitSelect(m)]);
       var ccBox = input(m, 'pn', { class: 'cell cc', inputmode: 'numeric', placeholder: '\u2014', 'aria-label': 'Part number' });
       m._onUnit = function () { ccBox.value = m.pn || ''; refreshFlag(); };
@@ -436,6 +496,14 @@
         if (!hit) return;
         // a material picked from the Sage list brings its unit (which can still be changed) and part number
         m.d = hit.name; name.value = hit.name; m.u = hit.unit; m.pn = hit.part; ccBox.value = hit.part;
+        unitBox.textContent = ''; unitBox.appendChild(unitSelect(m)); touch(); refreshFlag();
+      });
+      // the suggestion list fills in the material, its unit and its part number together
+      attachSuggest(name, function (r) {
+        m.d = r.name; name.value = r.name;
+        if (r.unit) m.u = r.unit;
+        m.pn = r.part || '';
+        ccBox.value = m.pn;
         unitBox.textContent = ''; unitBox.appendChild(unitSelect(m)); touch(); refreshFlag();
       });
       name.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addBtn.click(); } });
@@ -617,13 +685,18 @@
           badge.className = 'badge ' + (on ? 'ok' : 'no');
           badge.textContent = !sage ? '' : on ? 'Sage \u00B7 Part ' + (p.pn || '?') : 'Not in Sage list';
         }
-        var d = el('input', { class: 'cell strong', value: p.d, list: 'matList', placeholder: 'Material', 'aria-label': 'Material',
+        var d = el('input', { class: 'cell strong', value: p.d, autocomplete: 'off', placeholder: 'Type to search, e.g. boxwood', 'aria-label': 'Material',
           oninput: function () { p.d = d.value; refreshCount(); refreshBadge(); },
           onchange: function () {
             var hit = Swing.matchSage(sage, p.d, p.u, true);
             if (hit) { p.d = hit.name; p.u = hit.unit; p.pn = hit.part; d.value = hit.name; u.value = hit.unit; if (!p.on) { p.on = true; cb.checked = true; r.classList.remove('off'); refreshCount(); } }
             refreshBadge();
           } });
+        attachSuggest(d, function (hit) {
+          p.d = hit.name; d.value = hit.name; if (hit.unit) { p.u = hit.unit; u.value = hit.unit; } p.pn = hit.part || '';
+          if (!p.on) { p.on = true; cb.checked = true; r.classList.remove('off'); }
+          refreshCount(); refreshBadge();
+        });
         r = el('div', { class: 'pick' + (p.on ? '' : ' off') }, [
           cb, q, u, el('div', { class: 'pick-d' }, [d, el('div', { class: 'raw' }, [badge,
             p.combined ? el('span', { class: 'badge sum', text: 'Combined ' + p.combined }) : null,
@@ -633,6 +706,8 @@
         return r;
       }
 
+      // same order as the sheet: grouped by part class, alphabetical within each
+      picks = Swing.sortItems(picks, sage);
       var sure = picks.filter(function (p) { return p.sure; }), maybe = picks.filter(function (p) { return !p.sure; });
       var listSure = el('div', { class: 'pick-list' }), listMaybe = el('div', { class: 'pick-list' });
       sure.forEach(function (p) { listSure.appendChild(pickRow(p)); });
