@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Swing Job Billing</title>
-  <link rel="stylesheet" href="./style.css?v=20261221d">
+  <link rel="stylesheet" href="./style.css?v=20261223b">
   <script src="https://p.trellocdn.com/power-up.min.js" crossorigin="anonymous"></script>
   <script>window.TrelloPowerUp || document.write('<script src="https://p.trello.com/power-up.min.js"><\/script>');</script>
-  <script src="./config.js?v=20261221d"></script>
-  <script src="./lz-string.min.js?v=20261221d"></script>
-  <script src="./jspdf.umd.min.js?v=20261221d"></script>
-  <script src="./pdf.min.js?v=20261221d"></script>
-  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261221d';</script>
-  <script src="./contract.js?v=20261221d"></script>
-  <script src="./shared.js?v=20261221d"></script>
-  <script src="./standalone.js?v=20261221d"></script>
+  <script src="./config.js?v=20261223b"></script>
+  <script src="./lz-string.min.js?v=20261223b"></script>
+  <script src="./jspdf.umd.min.js?v=20261223b"></script>
+  <script src="./pdf.min.js?v=20261223b"></script>
+  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261223b';</script>
+  <script src="./contract.js?v=20261223b"></script>
+  <script src="./shared.js?v=20261223b"></script>
+  <script src="./standalone.js?v=20261223b"></script>
 </head>
 <body>
 <header class="appbar">
@@ -581,7 +581,69 @@
   }
   function move(i, d) { var s = sheet.sections.splice(i, 1)[0]; sheet.sections.splice(i + d, 0, s); touch(); render(); }
 
+  /* ---------- PROFIT · HOURS · MATERIAL boxes and the hours lines ---------- */
+  function renderSummary() {
+    var wrap = el('div', { class: 'summary-wrap' });
+    function hrs(n) { return isNaN(n) ? '\u2014' : Swing.fmt(n); }
+    var outs = {};   // value cells that are redrawn as numbers change; inputs are built once so typing isn't interrupted
+    function out(key) { return (outs[key] = el('b', { text: '\u2014' })); }
+    function numInput(key, label, after) {
+      return input(sheet, key, { class: 'sum-input', inputmode: 'decimal', placeholder: '\u2014', 'aria-label': label }, function () { if (after) after(); refresh(); });
+    }
+    function line(label, value, cls) { var lab = el('span', { text: label }); return { row: el('div', { class: 'sum-line' + (cls ? ' ' + cls : '') }, [lab, value]), label: lab }; }
+    var revenueIn = numInput('revenue', 'Revenue'), materialIn = numInput('materialCost', 'Material cost');
+    var revLine = line('Revenue (contracts)', revenueIn), laborLine = line('Direct labor', out('labor'));
+    var subLow = el('div', { class: 'sum-sub' }), subHigh = el('div', { class: 'sum-sub' });
+    var profit = el('div', { class: 'sum-box profit' }, [
+      el('h3', { text: 'Profit' }),
+      revLine.row, line('Material cost', materialIn).row, laborLine.row,
+      subLow, line('Overhead', out('ohLow')).row, line('Profit', out('profitLow'), 'total').row,
+      subHigh, line('Overhead', out('ohHigh')).row, line('Profit', out('profitHigh'), 'total').row
+    ]);
+    var hoursBox = el('div', { class: 'sum-box' }, [
+      el('h3', { text: 'Hours' }),
+      line('Estimated hours', out('estH')).row, line('Actual hours (Sage)', out('actH')).row,
+      line('Profit (hours)', out('hProfit'), 'total').row, line('Profit %', out('hPct'), 'total').row
+    ]);
+    var matBox = el('div', { class: 'sum-box' }, [
+      el('h3', { text: 'Material' }),
+      line('Materials', out('mItems')).row, line('On contract', out('mOn')).row, line('Changed', out('mChanged')).row, line('Contracts', out('mContracts')).row
+    ]);
+    var hoursRow = el('div', { class: 'hours-row' }, [
+      el('div', { class: 'hour-cell' }, [el('label', { text: 'Contract Hours' }), numInput('contractHours', 'Contract hours', function () { sheet.contractHoursAuto = false; })]),
+      el('div', { class: 'hour-cell' }, [el('label', { text: 'Sage Hours' }), numInput('sageHours', 'Sage hours')]),
+      el('div', { class: 'hour-cell calc' }, [el('label', { text: 'Contract \u2212 Sage' }), out('dSage')]),
+      el('div', { class: 'hour-cell' }, [el('label', { text: 'Billed Hours' }), numInput('billedHours', 'Billed hours')]),
+      el('div', { class: 'hour-cell calc' }, [el('label', { text: 'Contract \u2212 Billed' }), out('dBilled')])
+    ]);
+    function set(key, text, sign) { var o = outs[key]; o.textContent = text; o.className = sign === undefined ? '' : sign < 0 ? 'neg' : sign > 0 ? 'pos' : ''; }
+    function refresh() {
+      var F = Swing.figures(sheet), st = Swing.stats(sheet), r = F.rates;
+      revLine.label.textContent = F.revenueTyped ? 'Revenue (typed)' : 'Revenue (contracts)';
+      revenueIn.placeholder = isNaN(F.autoRevenue) ? 'Type it' : Swing.fmt(F.autoRevenue);
+      laborLine.label.textContent = 'Direct labor (' + hrs(F.sageHours) + ' h \u00D7 $' + r.labor.toFixed(2) + ')';
+      subLow.textContent = 'Overhead excluding taxes & equipment ($' + r.ohLow.toFixed(2) + '/h)';
+      subHigh.textContent = 'Overhead including taxes & equipment ($' + r.ohHigh.toFixed(2) + '/h)';
+      set('labor', Swing.money$(F.labor)); set('ohLow', Swing.money$(F.ohLow)); set('ohHigh', Swing.money$(F.ohHigh));
+      set('profitLow', Swing.money$(F.profitLow) + '  \u00B7  ' + Swing.pct(F.pctLow), F.profitLow);
+      set('profitHigh', Swing.money$(F.profitHigh) + '  \u00B7  ' + Swing.pct(F.pctHigh), F.profitHigh);
+      set('estH', hrs(F.contractHours)); set('actH', hrs(F.sageHours));
+      set('hProfit', hrs(F.hoursProfit), F.hoursProfit); set('hPct', Swing.pct(F.hoursPct), F.hoursPct);
+      set('mItems', String(st.items)); set('mOn', String(st.fromContract)); set('mChanged', String(st.changed), st.changed ? -1 : 0); set('mContracts', String(st.contracts));
+      set('dSage', hrs(F.contractMinusSage), F.contractMinusSage); set('dBilled', hrs(F.contractMinusBilled), F.contractMinusBilled);
+    }
+    refresh();
+    wrap.appendChild(el('div', { class: 'sum-boxes' }, [profit, hoursBox, matBox]));
+    wrap.appendChild(el('section', { class: 'panel hours-panel' }, [
+      el('div', { class: 'panel-head' }, [el('h2', { text: 'Hours' })]),
+      el('div', { class: 'panel-body' }, [hoursRow,
+        el('p', { class: 'muted small hours-help', text: (sheet.contractHoursAuto ? 'Contract hours come from the card\u2019s Hours field. ' : '') + 'Type Sage hours from Coda\u2019s Estimated vs Actual Hours page (Actual Hours Spent), and the material cost from the Total Price on its Material Used page.' })])
+    ]));
+    return wrap;
+  }
+
   function renderMaterials() {
+    page.appendChild(renderSummary());
     renderFiles();
     if (!sheet.sections.length) {
       page.appendChild(el('div', { class: 'empty-note', text: sage ? 'No materials yet. Load a contract above, or add a section without a PDF.' : 'No materials yet. (The Sage material list didn\u2019t load, so cost codes won\u2019t fill in.)' }));
@@ -738,7 +800,7 @@
           else items.push({ d: d, u: u, pn: pn, q: q, cq: q });
         });
         sec.items = items;
-        sec.contract = { id: att.id, name: att.name || att.fileName, at: whenStr(), local: !!att.local };
+        sec.contract = { id: att.id, name: att.name || att.fileName, at: whenStr(), local: !!att.local, total: typeof res.total === 'number' ? res.total : null };
         if (!target) sheet.sections.push(sec);
         cards.msg = plural(chosen.length, 'material') + ' loaded from ' + (att.name || 'the PDF') + '. Change Billed to what was used, then save.'; cards.err = false;
         touch(); close(); render();
@@ -791,7 +853,7 @@
     return d;
   }
 
-  var saving = false, saveBtn = document.getElementById('saveBtn'), descWarning = '';
+  var saving = false, saveBtn = document.getElementById('saveBtn'), descWarning = '', driveNote = '', driveFailed = false;
   function doSave() {
     if (saving) return;
     saving = true; saveBtn.disabled = true; saveBtn.textContent = 'Saving\u2026';
@@ -807,8 +869,10 @@
       setStatus('Saved. Attaching PDF\u2026');
       return attachCurrent();
     }).then(function () {
-      if (descWarning) { setStatus('Saved \u00B7 PDF attached \u2713 \u00B7 ' + descWarning, 'err'); descWarning = ''; }
-      else setStatus('Saved \u00B7 PDF attached \u00B7 card description updated \u2713', 'ok');
+      var tail = driveNote ? ' \u00B7 ' + driveNote : '';
+      if (descWarning) { setStatus('Saved \u00B7 PDF attached \u2713 \u00B7 ' + descWarning + tail, 'err'); descWarning = ''; }
+      else setStatus('Saved \u00B7 PDF attached \u00B7 card updated \u2713' + tail, driveFailed ? 'err' : 'ok');
+      driveFailed = false; driveNote = '';
       render();
     }).catch(function (err) {
       if (err && err.code === 'NOT_AUTHORIZED') {
@@ -835,6 +899,15 @@
           if (e && e.code === 'NOT_AUTHORIZED') throw e;
           descWarning = (e && e.message) || 'Could not update the card description';
         });
+      }).then(function () {
+        // and a copy in the job's Approved Contracts folder in Google Drive (replacing the last one)
+        driveNote = '';
+        // Drive saving is on hold: it only runs once config.js has  driveSave: true  (and the relay is set up)
+        if (!CFG.contractProxy || CFG.driveSave !== true) return;
+        setStatus('Saved \u00B7 PDF attached \u00B7 saving to Google Drive\u2026');
+        return Swing.saveToDrive(t, blob, Swing.fileName(sheet), store).then(function (out) {
+          driveNote = 'Google Drive ' + (out.replaced ? 'updated' : 'saved') + ' \u2713';
+        }).catch(function (e) { driveNote = 'Not saved to Google Drive: ' + ((e && e.message) || e); driveFailed = true; });
       });
     });
   }
@@ -893,6 +966,7 @@
     if (meta.readOnly) { saveBtn.disabled = true; saveBtn.title = 'Your Trello account can\u2019t change this card'; }
     boardForeman = Swing.foremanFromBoard(boardName);
     fieldForeman = f['foreman'] || '';
+    var cardHours = String(f['hours'] || '').replace(/[^\d.]/g, '');
     var p = Swing.parseCardName(card.name);
     cardDue = Swing.dueToDate(card.due); cardDone = !!card.dueComplete;
     cardUrl = card.url || (card.shortLink ? 'https://trello.com/c/' + card.shortLink : '');
@@ -919,6 +993,11 @@
       sheet.foreman = boardForeman; sheet.foremanAuto = true;
     } else if (!sheet.foreman && fieldForeman) {
       sheet.foreman = fieldForeman;
+    }
+    // Contract hours follow the card's Hours field, unless someone typed a different number
+    if (cardHours && (!saved || sheet.contractHoursAuto || !sheet.contractHours)) {
+      if (String(sheet.contractHours) !== cardHours && saved) touch();
+      sheet.contractHours = cardHours; sheet.contractHoursAuto = true;
     }
     // Completed date follows the card's due date, unless someone typed a different date
     if (cardDue && (!saved || sheet.completedAuto || !sheet.completed)) {

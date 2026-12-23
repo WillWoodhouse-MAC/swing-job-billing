@@ -394,3 +394,22 @@ body.modal-open { overflow: hidden; }
 .sug-row:hover, .sug-row.on { background: #eef3ea; }
 .sug-name { font-weight: 600; color: var(--ink); }
 .sug-meta { color: var(--muted); white-space: nowrap; font-size: 13px; }
+
+/* ---- PROFIT · HOURS · MATERIAL ---- */
+.sum-boxes { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+.sum-box { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+.sum-box h3 { margin: 0 0 8px; font-size: 12px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: var(--green-label, #2f5a33); }
+.sum-line { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 3px 0; font-size: 13.5px; color: var(--muted); }
+.sum-line b { color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sum-line.total { color: var(--ink); font-weight: 700; border-top: 1px solid #efede6; padding-top: 5px; }
+.sum-line b.pos { color: #23452a; } .sum-line b.neg { color: #b3261e; }
+.sum-sub { font-size: 11px; color: var(--muted); margin-top: 8px; text-transform: uppercase; letter-spacing: .05em; }
+.sum-input { width: 110px; text-align: right; border: 1px solid var(--line-strong, #d6d2c4); border-radius: 8px; padding: 4px 8px; font: inherit; color: var(--ink); background: #fff; font-variant-numeric: tabular-nums; }
+.hours-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.hour-cell { display: flex; flex-direction: column; gap: 4px; }
+.hour-cell label { font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.hour-cell .sum-input { width: 100%; font-size: 16px; text-align: left; }
+.hour-cell.calc b { font-size: 18px; padding: 4px 0; font-variant-numeric: tabular-nums; }
+.hour-cell.calc b.neg { color: #b3261e; } .hour-cell.calc b.pos { color: #23452a; }
+@media (max-width: 760px) { .sum-boxes { grid-template-columns: 1fr; } .hours-row { grid-template-columns: repeat(2, 1fr); } }
+.hours-help { margin: 10px 0 0; }

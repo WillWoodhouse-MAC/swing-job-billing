@@ -119,6 +119,17 @@
 
   C.unitOf = function (cfg, w) { return unitOf(unitIndex(cfg), w); };
 
+  /* The contract's total in dollars ("Contract Total: $10,331.00"), or null if the PDF has none */
+  C.contractTotal = function (lines) {
+    var total = null;
+    (lines || []).forEach(function (ln) {
+      var m = String(ln).replace(/\t+/g, ' ').match(/contract\s+total\s*:?\s*\$\s*([\d,]+(?:\.\d{1,2})?)/i);
+      if (m) total = Number(m[1].replace(/,/g, ''));
+    });
+    return total;
+  };
+
+
   /* ---------- reading the PDF (pdf.js) into lines ---------- */
   C.linesFromTextContent = function (items) {
     var rows = [];

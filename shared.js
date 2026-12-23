@@ -170,10 +170,12 @@
   function packSheet(d) {
     return { v: 3, c: d.customer || '', a: d.address || '', ci: d.city || '', j: d.job || '', s: d.service || '', k: d.costCode || '',
       f: d.foreman || '', fa: d.foremanAuto ? 1 : 0, cd: d.completed || '', cda: d.completedAuto ? 1 : 0, y: d.year || '', n: d.notes || '', ts: d.ts || 0, up: d.updated || '', by: d.by || '', p: d.pdfId || '',
+      h: [d.contractHours || '', d.contractHoursAuto ? 1 : 0, d.sageHours || '', d.billedHours || '', d.materialCost || '', d.revenue || ''],
       x: (d.sections || []).map(function (sec) {
         var c = sec.contract;
         return [c ? c.id : '', c ? c.name : '', c ? (c.at || '') : '', sec.title || '', sec.notes || '',
-          (sec.items || []).map(function (m) { return (function (a) { if ((m.n || '').trim()) a.push(m.n.trim()); return a; })([m.d || '', m.u || '', m.pn || '', String(m.q == null ? '' : m.q), String(m.cq == null ? '' : m.cq)]); })];
+          (sec.items || []).map(function (m) { return (function (a) { if ((m.n || '').trim()) a.push(m.n.trim()); return a; })([m.d || '', m.u || '', m.pn || '', String(m.q == null ? '' : m.q), String(m.cq == null ? '' : m.cq)]); }),
+          c && c.total != null ? c.total : null];
       }) };
   }
   function unpackSheet(o) {
@@ -181,8 +183,9 @@
     if (!o.x) return P.normalize(o);            // older format
     return { v: 2, customer: o.c, address: o.a, city: o.ci, job: o.j, service: o.s, costCode: o.k, foreman: o.f, foremanAuto: !!o.fa, completed: o.cd || '', completedAuto: !!o.cda,
       year: o.y, notes: o.n, ts: o.ts, updated: o.up, by: o.by, pdfId: o.p,
+      contractHours: (o.h || [])[0] || '', contractHoursAuto: !!(o.h || [])[1], sageHours: (o.h || [])[2] || '', billedHours: (o.h || [])[3] || '', materialCost: (o.h || [])[4] || '', revenue: (o.h || [])[5] || '',
       sections: o.x.map(function (r) {
-        return { contract: r[0] || r[1] ? { id: r[0], name: r[1], at: r[2], local: /^local-/.test(r[0]) } : null, title: r[3], notes: r[4],
+        return { contract: r[0] || r[1] ? { id: r[0], name: r[1], at: r[2], local: /^local-/.test(r[0]), total: r[6] == null ? null : r[6] } : null, title: r[3], notes: r[4],
           items: (r[5] || []).map(function (a) { return { d: a[0], u: a[1], pn: o.v >= 3 ? a[2] : '', q: a[3], cq: a[4], n: a[5] || '' }; }) };
       }) };
   }
@@ -299,6 +302,45 @@
     return Number(s);
   };
   P.fmt = function (n) { return isNaN(n) ? '' : String(Math.round(n * 100) / 100); };
+  P.money$ = function (n) {
+    if (n === null || n === undefined || isNaN(n)) return '\u2014';
+    var s = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return (n < 0 ? '-$' : '$') + s;
+  };
+  P.pct = function (n) { return isNaN(n) || !isFinite(n) ? '\u2014' : (Math.round(n * 1000) / 10) + '%'; };
+
+  /* Rates (config.js can override; these are the agreed figures) */
+  P.rates = function () {
+    return {
+      labor: Number(CFG.laborRate || 28.18),
+      ohLow: Number(CFG.overheadRateLow || 22.28),     // direct overhead, excluding taxes and equipment
+      ohHigh: Number(CFG.overheadRateHigh || 32.80)    // direct overhead, including taxes and equipment
+    };
+  };
+  /* Revenue = the Contract Total of every contract on the sheet, unless someone typed a figure */
+  P.contractRevenue = function (d) {
+    var sum = 0, found = 0;
+    (d.sections || []).forEach(function (sec) { if (sec.contract && typeof sec.contract.total === 'number' && !isNaN(sec.contract.total)) { sum += sec.contract.total; found++; } });
+    return found ? sum : NaN;
+  };
+  /* Everything the PROFIT and HOURS boxes and the hours lines show */
+  P.figures = function (d) {
+    var r = P.rates();
+    var typedRevenue = P.num(d.revenue), autoRevenue = P.contractRevenue(d);
+    var revenue = !isNaN(typedRevenue) ? typedRevenue : autoRevenue;
+    var material = P.num(d.materialCost), contractH = P.num(d.contractHours), sageH = P.num(d.sageHours), billedH = P.num(d.billedHours);
+    var labor = sageH * r.labor, ohLow = sageH * r.ohLow, ohHigh = sageH * r.ohHigh;
+    var m0 = isNaN(material) ? 0 : material;
+    var profitLow = revenue - m0 - labor - ohLow, profitHigh = revenue - m0 - labor - ohHigh;
+    return {
+      rates: r, revenue: revenue, revenueTyped: !isNaN(typedRevenue), autoRevenue: autoRevenue, material: material,
+      contractHours: contractH, sageHours: sageH, billedHours: billedH,
+      contractMinusSage: contractH - sageH, contractMinusBilled: contractH - billedH,
+      labor: labor, ohLow: ohLow, ohHigh: ohHigh, profitLow: profitLow, profitHigh: profitHigh,
+      pctLow: profitLow / revenue, pctHigh: profitHigh / revenue,
+      hoursProfit: contractH - sageH, hoursPct: (contractH - sageH) / contractH
+    };
+  };
 
   P.cleanSectionItems = function (sec) {
     return (sec.items || []).filter(function (m) { return (m.d || '').trim() || String(m.q || '').trim(); });
@@ -396,6 +438,59 @@
       y += nh + 16;
     }
     if ((d.notes || '').trim()) notesBox('NOTES', d.notes);
+
+    /* ---- PROFIT · HOURS · MATERIAL boxes, then the hours line ---- */
+    var F = P.figures(d), R8 = F.rates;
+    function hrs(n) { return isNaN(n) ? '\u2014' : P.fmt(n); }
+    var boxes = [
+      { t: 'PROFIT', rows: [
+        ['Revenue (contracts)', P.money$(F.revenue)],
+        ['Material cost', P.money$(F.material)],
+        ['Direct labor (' + hrs(F.sageHours) + ' h \u00D7 $' + R8.labor.toFixed(2) + ')', P.money$(F.labor)],
+        ['Overhead excl. tax & equip. ($' + R8.ohLow.toFixed(2) + '/h)', P.money$(F.ohLow)],
+        ['Profit (overhead $' + R8.ohLow.toFixed(2) + ')', P.money$(F.profitLow) + '  ' + P.pct(F.pctLow), 'bold'],
+        ['Overhead incl. tax & equip. ($' + R8.ohHigh.toFixed(2) + '/h)', P.money$(F.ohHigh)],
+        ['Profit (overhead $' + R8.ohHigh.toFixed(2) + ')', P.money$(F.profitHigh) + '  ' + P.pct(F.pctHigh), 'bold'] ] },
+      { t: 'HOURS', rows: [
+        ['Estimated hours', hrs(F.contractHours)],
+        ['Actual hours', hrs(F.sageHours)],
+        ['Profit (hours)', hrs(F.hoursProfit), 'bold'],
+        ['Profit %', P.pct(F.hoursPct), 'bold'] ] },
+      { t: 'MATERIAL', rows: [
+        ['Materials', String(st.items)],
+        ['On contract', String(st.fromContract)],
+        ['Changed', String(st.changed)],
+        ['Contracts', String(st.contracts)] ] }
+    ];
+    var gapB = 10, widths = [CW * 0.44, CW * 0.28 - gapB, CW * 0.28 - gapB];
+    var boxH = 22 + Math.max.apply(null, boxes.map(function (b) { return b.rows.length; })) * 14 + 6;
+    need(boxH + 70);
+    var bx = M;
+    boxes.forEach(function (b, i) {
+      var w = widths[i];
+      fill(SOFT); doc.roundedRect(bx, y, w, boxH, 5, 5, 'F');
+      font('bold', 8); color(GREEN); doc.text(b.t, bx + 10, y + 14, { charSpace: 0.8 });
+      b.rows.forEach(function (row, k) {
+        var ry = y + 30 + k * 14;
+        font(row[2] ? 'bold' : 'normal', 8); color(row[2] ? INK : MUTED);
+        doc.text(wrap(row[0], w * 0.66)[0], bx + 10, ry);
+        font(row[2] ? 'bold' : 'normal', 9); color(INK);
+        doc.text(row[1], bx + w - 10, ry, { align: 'right' });
+      });
+      bx += w + gapB;
+    });
+    y += boxH + 10;
+    // hours line: Contract · Sage · Contract − Sage · Billed · Contract − Billed
+    var hcells = [['CONTRACT HOURS', hrs(F.contractHours)], ['SAGE HOURS', hrs(F.sageHours)], ['CONTRACT \u2013 SAGE', hrs(F.contractMinusSage)],
+                  ['BILLED HOURS', hrs(F.billedHours)], ['CONTRACT \u2013 BILLED', hrs(F.contractMinusBilled)]];
+    var cw5 = (CW - 4 * 6) / 5;
+    hcells.forEach(function (c, i) {
+      var cx = M + i * (cw5 + 6);
+      stroke(LINE); doc.setLineWidth(0.8); doc.roundedRect(cx, y, cw5, 36, 4, 4, 'S');
+      font('bold', 6.5); color(MUTED); doc.text(c[0], cx + cw5 / 2, y + 12, { align: 'center', charSpace: 0.4 });
+      font('bold', 13); color(INK); doc.text(c[1], cx + cw5 / 2, y + 28, { align: 'center' });
+    });
+    y += 36 + 16;
 
     /* ---- one block per section: heading bar, table, notes ---- */
     var BQ = R - 8, CQ = R - 74, CCX = R - 176, UX = R - 252, DW = UX - M - 16, ROW = 20, sage = meta && meta.sage;
@@ -663,6 +758,24 @@
   };
 
   /* ---------- Attach the billing PDF (replacing the previous one) ---------- */
+  /* ---------- Save the PDF to Google Drive (through the relay) ---------- */
+  P.saveToDrive = function (t, blob, filename, d) {
+    if (!CFG.contractProxy) return Promise.reject(new Error('The relay address isn\u2019t set in config.js.'));
+    return Promise.all([rest(t), blob.arrayBuffer()]).then(function (r) {
+      var c = r[0], bytes = new Uint8Array(r[1]), bin = '';
+      for (var i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      return fetch(CFG.contractProxy, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({
+        action: 'drive', key: CFG.appKey, token: c.token, card: c.cardId,
+        jobNumber: d.job || '', customer: d.customer || '', year: d.year || '', fileName: filename, pdf: btoa(bin)
+      }) });
+    }).then(function (res) {
+      return res.json().catch(function () { return { ok: false, error: 'The relay answered ' + res.status }; });
+    }).then(function (out) {
+      if (!out.ok) throw new Error(out.error || 'Drive save failed');
+      return out;
+    });
+  };
+
   P.attachPdf = function (t, blob, filename, oldId) {
     return rest(t).then(function (c) {
       var fd = new FormData();
@@ -764,7 +877,7 @@
   /* Read a contract and return { lines, found: [{q,u,d,raw,sure}] } */
   P.readContract = function (t, att) {
     return P.downloadFile(t, att).then(function (buf) { return SwingContract.pdfLines(new Uint8Array(buf)); })
-      .then(function (lines) { return { lines: lines, found: SwingContract.parse(lines, CFG) }; });
+      .then(function (lines) { return { lines: lines, found: SwingContract.parse(lines, CFG), total: SwingContract.contractTotal(lines) }; });
   };
 
   /* tiny DOM helper: el('div', {class:'x'}, [children or strings]) – always uses textContent */
