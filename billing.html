@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Swing Job Billing</title>
-  <link rel="stylesheet" href="./style.css?v=20261223f">
+  <link rel="stylesheet" href="./style.css?v=20261223g">
   <script src="https://p.trellocdn.com/power-up.min.js" crossorigin="anonymous"></script>
   <script>window.TrelloPowerUp || document.write('<script src="https://p.trello.com/power-up.min.js"><\/script>');</script>
-  <script src="./config.js?v=20261223f"></script>
-  <script src="./lz-string.min.js?v=20261223f"></script>
-  <script src="./jspdf.umd.min.js?v=20261223f"></script>
-  <script src="./pdf.min.js?v=20261223f"></script>
-  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261223f';</script>
-  <script src="./contract.js?v=20261223f"></script>
-  <script src="./shared.js?v=20261223f"></script>
-  <script src="./standalone.js?v=20261223f"></script>
+  <script src="./config.js?v=20261223g"></script>
+  <script src="./lz-string.min.js?v=20261223g"></script>
+  <script src="./jspdf.umd.min.js?v=20261223g"></script>
+  <script src="./pdf.min.js?v=20261223g"></script>
+  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261223g';</script>
+  <script src="./contract.js?v=20261223g"></script>
+  <script src="./shared.js?v=20261223g"></script>
+  <script src="./standalone.js?v=20261223g"></script>
 </head>
 <body>
 <header class="appbar">
@@ -61,6 +61,8 @@
   var sheet = null, meta = {}, bank = { mats: [], units: [] }, sage = null, dirty = false, view = 'materials';
   var cards = { files: null, busy: '', msg: '', err: false };   // the PDFs on the card
   var boardForeman = '', boardName = '', fieldForeman = '', cardDue = '', cardDone = false, cardUrl = '', cardStart = '';
+  var coda = { busy: false, msg: '', err: false };   // Sage hours from Coda
+  var CODA_MATERIAL_PAGE = CFG.codaMaterialPage || 'https://docs.superhuman.com/d/_dh16qsKYD7b';
   var msgs = { list: null, members: null, draft: '', busy: false, err: '', me: '', photos: [], progress: '' };
 
   /* ---------- helpers ---------- */
@@ -613,14 +615,16 @@
     var profit = el('section', { class: 'panel profit-panel' }, [
       el('div', { class: 'panel-head' }, [el('h2', { text: 'Profit' }), el('span', { class: 'muted small', text: 'Revenue \u2212 material \u2212 direct labor \u2212 overhead' })]),
       el('div', { class: 'panel-body profit-grid' }, [
-        el('div', { class: 'profit-in' }, [revLine.row, line('Material cost', materialIn).row, laborLine.row]),
+        el('div', { class: 'profit-in' }, [revLine.row, line('Material cost', materialIn).row,
+          el('a', { class: 'coda-link small', href: CODA_MATERIAL_PAGE, target: '_blank', rel: 'noopener', text: 'Open Coda\u2019s Material Used page \u2197' }),
+          laborLine.row]),
         opt(subLow, 'ohLow', 'profitLow'),
         opt(subHigh, 'ohHigh', 'profitHigh')
       ])
     ]);
     var hoursRow = el('div', { class: 'hours-row' }, [
       el('div', { class: 'hour-cell' }, [el('label', { text: 'Contract Hours' }), numInput('contractHours', 'Contract hours', function () { sheet.contractHoursAuto = false; })]),
-      el('div', { class: 'hour-cell' }, [el('label', { text: 'Sage Hours' }), numInput('sageHours', 'Sage hours')]),
+      el('div', { class: 'hour-cell' }, [el('label', { text: 'Sage Hours' }), numInput('sageHours', 'Sage hours', function () { sheet.sageHoursAuto = false; coda.msg = ''; })]),
       el('div', { class: 'hour-cell calc' }, [el('label', { text: 'Contract \u2212 Sage' }), out('dSage')]),
       el('div', { class: 'hour-cell' }, [el('label', { text: 'Billed Hours' }), (billedIn = numInput('billedHours', 'Billed hours'))]),
       el('div', { class: 'hour-cell calc' }, [el('label', { text: 'Contract \u2212 Billed' }), out('dBilled')])
@@ -644,9 +648,38 @@
     wrap.appendChild(el('section', { class: 'panel hours-panel' }, [
       el('div', { class: 'panel-head' }, [el('h2', { text: 'Hours' })]),
       el('div', { class: 'panel-body' }, [hoursRow,
-        el('p', { class: 'muted small hours-help', text: (sheet.contractHoursAuto ? 'Contract hours come from the card\u2019s Hours field. ' : '') + 'Billed hours match contract hours until you type a different number. ' + 'Type Sage hours from Coda\u2019s Estimated vs Actual Hours page (Actual Hours Spent), and the material cost from the Total Price on its Material Used page.' })])
+        el('div', { class: 'coda-line' }, [
+          CFG.contractProxy ? el('button', { class: 'btn sm', type: 'button', disabled: coda.busy || !sheet.job, text: coda.busy ? 'Fetching\u2026' : 'Fetch Sage hours from Coda', onclick: function () { fetchSageHours(true); } }) : null,
+          el('span', { class: 'small ' + (coda.err ? 'err-text' : 'muted'), text: coda.msg || (!sheet.job ? 'Add the job number on Job Info to fetch Sage hours.' : sheet.sageHoursAuto ? 'Sage hours came from Coda\u2019s Crew Work Log.' : '') })
+        ]),
+        el('p', { class: 'muted small hours-help', text: (sheet.contractHoursAuto ? 'Contract hours come from the card\u2019s Hours field. ' : '') + 'Sage hours = job hours + travel time for this job in Coda; type a number to override. Billed hours match contract hours until you type a different number.' })])
     ]));
     return wrap;
+  }
+
+  /* Sage hours from Coda (Crew Work Log, read only) */
+  function softRender() {   // don't pull the page out from under someone who is typing
+    var a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) a.addEventListener('blur', function once() { a.removeEventListener('blur', once); setTimeout(render, 0); });
+    else render();
+  }
+  function fetchSageHours(manual) {
+    if (coda.busy || !sheet || !sheet.job || !CFG.contractProxy) return;
+    coda.busy = true; coda.err = false; coda.msg = 'Asking Coda\u2026';
+    if (manual) render();
+    Swing.sageHoursFromCoda(t, sheet.job).then(function (out) {
+      coda.busy = false;
+      if (!out.entries) { coda.msg = 'Coda has no hours for job #' + out.jobNumber + ' yet.'; softRender(); return; }
+      var v = String(out.totalHours);
+      if (String(sheet.sageHours) !== v) { sheet.sageHours = v; touch(); }
+      sheet.sageHoursAuto = true;
+      coda.msg = 'From Coda: ' + Swing.fmt(out.totalHours) + ' h (' + Swing.fmt(out.jobHours) + ' job + ' + Swing.fmt(out.travelTime) + ' travel) \u00B7 ' +
+        out.entries + ' entr' + (out.entries === 1 ? 'y' : 'ies') + (out.firstDate ? ', ' + Swing.niceDate(out.firstDate) + (out.lastDate && out.lastDate !== out.firstDate ? ' \u2013 ' + Swing.niceDate(out.lastDate) : '') : '');
+      softRender();
+    }).catch(function (err) {
+      coda.busy = false; coda.err = true; coda.msg = 'Couldn\u2019t get Sage hours: ' + ((err && err.message) || err);
+      softRender();
+    });
   }
 
   function renderMaterials() {
@@ -1017,6 +1050,7 @@
     if (!meta.needsAuth) {
       findFiles().then(function (files) { if (!saved) loadAllIfNew(files); });
       loadMessages();
+      if (sheet.job && CFG.contractProxy && (sheet.sageHoursAuto || !sheet.sageHours)) fetchSageHours(false);
     }
   }).catch(function (err) {
     page.textContent = '';

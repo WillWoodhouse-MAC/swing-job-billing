@@ -170,7 +170,7 @@
   function packSheet(d) {
     return { v: 3, c: d.customer || '', a: d.address || '', ci: d.city || '', j: d.job || '', s: d.service || '', k: d.costCode || '',
       f: d.foreman || '', fa: d.foremanAuto ? 1 : 0, cd: d.completed || '', cda: d.completedAuto ? 1 : 0, y: d.year || '', n: d.notes || '', ts: d.ts || 0, up: d.updated || '', by: d.by || '', p: d.pdfId || '',
-      h: [d.contractHours || '', d.contractHoursAuto ? 1 : 0, d.sageHours || '', d.billedHours || '', d.materialCost || '', d.revenue || ''],
+      h: [d.contractHours || '', d.contractHoursAuto ? 1 : 0, d.sageHours || '', d.billedHours || '', d.materialCost || '', d.revenue || '', d.sageHoursAuto ? 1 : 0],
       x: (d.sections || []).map(function (sec) {
         var c = sec.contract;
         return [c ? c.id : '', c ? c.name : '', c ? (c.at || '') : '', sec.title || '', sec.notes || '',
@@ -183,7 +183,7 @@
     if (!o.x) return P.normalize(o);            // older format
     return { v: 2, customer: o.c, address: o.a, city: o.ci, job: o.j, service: o.s, costCode: o.k, foreman: o.f, foremanAuto: !!o.fa, completed: o.cd || '', completedAuto: !!o.cda,
       year: o.y, notes: o.n, ts: o.ts, updated: o.up, by: o.by, pdfId: o.p,
-      contractHours: (o.h || [])[0] || '', contractHoursAuto: !!(o.h || [])[1], sageHours: (o.h || [])[2] || '', billedHours: (o.h || [])[3] || '', materialCost: (o.h || [])[4] || '', revenue: (o.h || [])[5] || '',
+      contractHours: (o.h || [])[0] || '', contractHoursAuto: !!(o.h || [])[1], sageHours: (o.h || [])[2] || '', billedHours: (o.h || [])[3] || '', materialCost: (o.h || [])[4] || '', revenue: (o.h || [])[5] || '', sageHoursAuto: !!(o.h || [])[6],
       sections: o.x.map(function (r) {
         return { contract: r[0] || r[1] ? { id: r[0], name: r[1], at: r[2], local: /^local-/.test(r[0]), total: r[6] == null ? null : r[6] } : null, title: r[3], notes: r[4],
           items: (r[5] || []).map(function (a) { return { d: a[0], u: a[1], pn: o.v >= 3 ? a[2] : '', q: a[3], cq: a[4], n: a[5] || '' }; }) };
@@ -747,7 +747,22 @@
     }).catch(function () { return []; });
   };
 
-  /* ---------- Attach the billing PDF (replacing the previous one) ---------- */
+  /* ---------- Sage hours for the job, from Coda's Crew Work Log (through the relay; read only) ---------- */
+  P.sageHoursFromCoda = function (t, jobNumber) {
+    if (!CFG.contractProxy) return Promise.reject(new Error('The relay address isn\u2019t set in config.js.'));
+    var job = String(jobNumber || '').replace(/[^0-9]/g, '');
+    if (!job) return Promise.reject(new Error('This card has no job number.'));
+    return rest(t).then(function (c) {
+      return fetch(CFG.contractProxy, { method: 'POST', headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ action: 'hours', key: CFG.appKey, token: c.token, card: c.cardId, jobNumber: job }) });
+    }).then(function (res) {
+      return res.json().catch(function () { return { ok: false, error: 'The relay doesn\u2019t have the Coda hours code yet (it answered ' + res.status + '). Paste the new worker code into Cloudflare.' }; });
+    }).then(function (out) {
+      if (!out.ok) throw new Error(out.error || 'Coda hours failed');
+      return out;
+    });
+  };
+
   /* ---------- Save the PDF to Google Drive (through the relay) ---------- */
   P.saveToDrive = function (t, blob, filename, d) {
     if (!CFG.contractProxy) return Promise.reject(new Error('The relay address isn\u2019t set in config.js.'));

@@ -424,3 +424,6 @@ body.modal-open { overflow: hidden; }
 .mat-files { flex-basis: 100%; margin-top: 4px; }
 .hours-help { margin: 10px 0 0; }
 .box.readonly { background: #f4f2ec; color: var(--ink); min-height: 40px; display: flex; align-items: center; }
+
+.coda-link { display: inline-block; margin: -2px 0 4px; color: #2c4a72; text-decoration: underline; font-size: 12.5px; }
+.coda-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }

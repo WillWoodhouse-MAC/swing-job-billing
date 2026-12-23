@@ -1,18 +1,24 @@
 // Swing Job Billing – relay (Cloudflare Worker)
 //  1. Fetches a contract PDF from a Trello card for the billing sheet (Trello doesn't let
 //     web pages download attachments directly).
+//  3. Reads a job's Sage hours from Coda (Crew Work Log in the "Estimated vs Actual Hours"
+//     doc). Read only: it never writes to Coda or presses a button.
 //  2. Saves the Red Folder PDF into the job's "Approved Contracts" folder in Google Drive,
 //     replacing the previous copy so there is only ever one.
 // Every request must carry the person's own Trello sign-in; Drive saving also checks that
 // they belong to the Midwest Arbor Trello workspace. Nothing is stored here.
 //
 // Settings (Cloudflare → this Worker → Settings → Variables and Secrets):
-//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN   (secrets; see the setup guide)
+//   CODA_API_TOKEN                                                 (secret; for Sage hours)
+//   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN   (secrets; Drive saving, on hold)
 const ALLOWED_ORIGIN = 'https://willwoodhouse-mac.github.io';
 const TRELLO_WORKSPACE_ID = '5878f647b867a6cb6409b377';   // Midwest Arbor Maintenance Department
 const SHARED_DRIVE_ID = '0AILBnEa2A8gpUk9PVA';
 const CUSTOMER_LIST_FOLDER_ID = '1ka29mL0XhpxjHuHANNgzigZbQsGGNzYp';
 const FOLDER = 'application/vnd.google-apps.folder';
+const HOURS_DOC = 'zdeBeGRHzE';             // Coda doc "Estimated vs Actual Hours"
+const CREW_WORK_LOG = 'grid-ndl4XVC-Lm';    // its "Crew Work Log" table
+const CODA_HOSTS = ['https://coda.io/apis/v1', 'https://docs.superhuman.com/apis/v1'];
 
 export default {
   async fetch(request, env) {
@@ -23,10 +29,14 @@ export default {
     };
     const json = (obj, status) => new Response(JSON.stringify(obj), { status: status || 200, headers: { ...cors, 'Content-Type': 'application/json' } });
     if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
-    if (request.method !== 'POST') return new Response('Swing Job Billing relay is running.' + (env.GOOGLE_REFRESH_TOKEN ? ' Drive saving is set up.' : ' Drive saving is not set up yet.'), { headers: cors });
+    if (request.method !== 'POST') return new Response('Swing Job Billing relay is running.' + (env.CODA_API_TOKEN ? ' Coda hours are set up.' : ' Coda hours are not set up yet.') + (env.GOOGLE_REFRESH_TOKEN ? ' Drive saving is set up.' : ' Drive saving is not set up.'), { headers: cors });
 
     let job;
     try { job = JSON.parse(await request.text()); } catch (e) { return new Response('bad request', { status: 400, headers: cors }); }
+    if (job && job.action === 'hours') {
+      try { return json(await sageHours(job, env)); }
+      catch (e) { return json({ ok: false, error: String((e && e.message) || e) }, e && e.status ? e.status : 500); }
+    }
     if (job && job.action === 'drive') {
       try { return json(await saveToDrive(job, env)); }
       catch (e) { return json({ ok: false, error: String((e && e.message) || e) }, e && e.status ? e.status : 500); }
@@ -51,21 +61,68 @@ export default {
 
 function fail(msg, status) { const e = new Error(msg); e.status = status || 400; throw e; }
 
+/* The caller must be a member of the Midwest Arbor workspace, and the card must be in it */
+async function checkMember(key, token, card) {
+  const me = await fetch(`https://api.trello.com/1/members/me?fields=id,idOrganizations&key=${encodeURIComponent(key)}&token=${encodeURIComponent(token)}`);
+  if (!me.ok) fail('Trello did not accept the sign-in (' + me.status + ').', 401);
+  const member = await me.json();
+  if (!(member.idOrganizations || []).includes(TRELLO_WORKSPACE_ID)) fail('Only members of the Midwest Arbor Trello workspace can do this.', 403);
+  const c = await fetch(`https://api.trello.com/1/cards/${card}?fields=idBoard&board=true&board_fields=idOrganization&key=${encodeURIComponent(key)}&token=${encodeURIComponent(token)}`);
+  if (!c.ok) fail('Could not read the card (' + c.status + ').', 403);
+  const cardInfo = await c.json();
+  if (!cardInfo.board || cardInfo.board.idOrganization !== TRELLO_WORKSPACE_ID) fail('That card is not in the Midwest Arbor workspace.', 403);
+}
+
+/* ---------- 3. Sage hours for a job, from Coda's Crew Work Log (read only) ---------- */
+async function sageHours(job, env) {
+  const { key, token, card } = job;
+  const jobNumber = String(job.jobNumber || '').trim();
+  if (!key || !token || !/^[0-9a-f]{24}$/.test(card || '') || !/^\d{1,9}$/.test(jobNumber)) fail('bad request');
+  if (!env.CODA_API_TOKEN) fail('Coda hours are not set up in the relay yet (CODA_API_TOKEN).', 501);
+  await checkMember(key, token, card);
+
+  const rows = [];
+  let next = `/docs/${HOURS_DOC}/tables/${CREW_WORK_LOG}/rows?useColumnNames=true&valueFormat=simple&limit=500&query=${encodeURIComponent('"Job Number":' + jobNumber)}`;
+  let host = null;
+  for (let page = 0; next && page < 40; page++) {
+    const res = await codaGet(env, next, host);
+    host = res.host;
+    for (const r of res.data.items || []) rows.push(r.values || {});
+    next = res.data.nextPageLink ? res.data.nextPageLink.replace(/^https:\/\/[^/]+\/apis\/v1/, '') : null;
+  }
+  const n = v => { const x = parseFloat(String(v == null ? '' : v).replace(/[^0-9.\-]/g, '')); return isNaN(x) ? 0 : x; };
+  let jobH = 0, travel = 0, total = 0, count = 0, first = '', last = '';
+  for (const v of rows) {
+    if (String(v['Job Number']).replace(/[^0-9]/g, '') !== jobNumber) continue;
+    const jh = n(v['Job Hours']), tt = n(v['Travel Time']);
+    const tj = v['Total Job Time'] === '' || v['Total Job Time'] == null ? jh + tt : n(v['Total Job Time']);
+    jobH += jh; travel += tt; total += tj; count++;
+    const d = String(v['Date'] || '').slice(0, 10);
+    if (d && (!first || d < first)) first = d;
+    if (d && (!last || d > last)) last = d;
+  }
+  const r2 = x => Math.round(x * 100) / 100;
+  return { ok: true, jobNumber, entries: count, jobHours: r2(jobH), travelTime: r2(travel), totalHours: r2(total), firstDate: first, lastDate: last };
+}
+
+async function codaGet(env, path, host) {
+  let lastErr = 'no response';
+  for (const h of host ? [host] : CODA_HOSTS) {
+    const res = await fetch(h + path, { headers: { Authorization: 'Bearer ' + env.CODA_API_TOKEN } });
+    if (res.ok) return { host: h, data: await res.json() };
+    lastErr = res.status + ' ' + (await res.text()).slice(0, 150);
+    if (res.status === 401 || res.status === 403) break;
+  }
+  fail('Coda did not answer (' + lastErr + ').', 502);
+}
+
 /* ---------- 2. Save the Red Folder PDF to Google Drive ---------- */
 async function saveToDrive(job, env) {
   const { key, token, card, jobNumber, customer, year, fileName, pdf } = job;
   if (!key || !token || !/^[0-9a-f]{24}$/.test(card || '') || !fileName || !pdf) fail('bad request');
   if (!env.GOOGLE_REFRESH_TOKEN) fail('Drive saving is not set up in the relay yet.', 501);
 
-  // The caller must be a member of the Midwest Arbor workspace, and the card must be in it
-  const me = await fetch(`https://api.trello.com/1/members/me?fields=id,idOrganizations&key=${encodeURIComponent(key)}&token=${encodeURIComponent(token)}`);
-  if (!me.ok) fail('Trello did not accept the sign-in (' + me.status + ').', 401);
-  const member = await me.json();
-  if (!(member.idOrganizations || []).includes(TRELLO_WORKSPACE_ID)) fail('Only members of the Midwest Arbor Trello workspace can save to Drive.', 403);
-  const c = await fetch(`https://api.trello.com/1/cards/${card}?fields=idBoard&board=true&board_fields=idOrganization&key=${encodeURIComponent(key)}&token=${encodeURIComponent(token)}`);
-  if (!c.ok) fail('Could not read the card (' + c.status + ').', 403);
-  const cardInfo = await c.json();
-  if (!cardInfo.board || cardInfo.board.idOrganization !== TRELLO_WORKSPACE_ID) fail('That card is not in the Midwest Arbor workspace.', 403);
+  await checkMember(key, token, card);
 
   const g = await googleToken(env);
   const folder = await findApprovedContracts(g, String(jobNumber || '').trim(), customer, year);
