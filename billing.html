@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Swing Job Billing</title>
-  <link rel="stylesheet" href="./style.css?v=20261223i">
+  <link rel="stylesheet" href="./style.css?v=20261223k">
   <script src="https://p.trellocdn.com/power-up.min.js" crossorigin="anonymous"></script>
   <script>window.TrelloPowerUp || document.write('<script src="https://p.trello.com/power-up.min.js"><\/script>');</script>
-  <script src="./config.js?v=20261223i"></script>
-  <script src="./lz-string.min.js?v=20261223i"></script>
-  <script src="./jspdf.umd.min.js?v=20261223i"></script>
-  <script src="./pdf.min.js?v=20261223i"></script>
-  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261223i';</script>
-  <script src="./contract.js?v=20261223i"></script>
-  <script src="./shared.js?v=20261223i"></script>
-  <script src="./standalone.js?v=20261223i"></script>
+  <script src="./config.js?v=20261223k"></script>
+  <script src="./lz-string.min.js?v=20261223k"></script>
+  <script src="./jspdf.umd.min.js?v=20261223k"></script>
+  <script src="./pdf.min.js?v=20261223k"></script>
+  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261223k';</script>
+  <script src="./contract.js?v=20261223k"></script>
+  <script src="./shared.js?v=20261223k"></script>
+  <script src="./standalone.js?v=20261223k"></script>
 </head>
 <body>
 <header class="appbar">
@@ -477,7 +477,7 @@
     return el('div', { class: 'mat-stats' }, [
       tile(st.items, 'Materials'), tile(st.fromContract, 'On contract'), tile(st.changed, 'Changed', st.changed > 0), tile(st.contracts, st.contracts === 1 ? 'Contract' : 'Contracts'),
       el('div', { class: 'coda-line mat-coda' }, [
-        CFG.contractProxy ? el('button', { class: 'btn sm', type: 'button', disabled: codaMat.busy || !sheet.job, text: codaMat.busy ? 'Fetching\u2026' : 'Fetch actuals from Coda', onclick: function () { fetchMaterials(true); } }) : null,
+        CFG.contractProxy ? el('button', { class: 'btn sm', type: 'button', disabled: codaMat.busy || !sheet.job, text: codaMat.busy ? 'Fetching\u2026' : 'Fetch Actuals From Coda', onclick: function () { fetchMaterials(true); } }) : null,
         el('span', { class: 'small ' + (codaMat.err ? 'err-text' : 'muted'), text: codaMat.msg || (!sheet.job ? 'Add the job number on Job Info to fetch actual materials.' : '') })
       ]),
       el('span', { class: 'muted small mat-files', text: 'Contract files on this card:' })
@@ -620,7 +620,7 @@
     }
     function line(label, value, cls) { var lab = el('span', { text: label }); return { row: el('div', { class: 'sum-line' + (cls ? ' ' + cls : '') }, [lab, value]), label: lab }; }
     var billedIn, revenueIn = numInput('revenue', 'Revenue'), materialIn = numInput('materialCost', 'Material cost');
-    var revLine = line('Revenue (contracts)', revenueIn), laborLine = line('Direct labor', out('labor'));
+    var revLine = line('Revenue (Contracts)', revenueIn), laborLine = line('Direct Labor', out('labor'));
     var subLow = el('div', { class: 'sum-sub' }), subHigh = el('div', { class: 'sum-sub' });
     function opt(sub, ohKey, profitKey) {
       return el('div', { class: 'profit-opt' }, [sub, line('Overhead', out(ohKey)).row, line('Profit', out(profitKey), 'total').row]);
@@ -628,8 +628,8 @@
     var profit = el('section', { class: 'panel profit-panel' }, [
       el('div', { class: 'panel-head' }, [el('h2', { text: 'Profit' }), el('span', { class: 'muted small', text: 'Revenue \u2212 material \u2212 direct labor \u2212 overhead' })]),
       el('div', { class: 'panel-body profit-grid' }, [
-        el('div', { class: 'profit-in' }, [revLine.row, line('Material cost', materialIn).row,
-          el('a', { class: 'coda-link small', href: CODA_MATERIAL_PAGE, target: '_blank', rel: 'noopener', text: 'Open Coda\u2019s Material Used page \u2197' }),
+        el('div', { class: 'profit-in' }, [revLine.row, line('Material Cost', materialIn).row,
+          el('a', { class: 'coda-link small', href: CODA_MATERIAL_PAGE, target: '_blank', rel: 'noopener', text: 'Open Coda\u2019s Material Used Page \u2197' }),
           laborLine.row]),
         opt(subLow, 'ohLow', 'profitLow'),
         opt(subHigh, 'ohHigh', 'profitHigh')
@@ -645,12 +645,12 @@
     function set(key, text, sign) { var o = outs[key]; o.textContent = text; o.className = sign === undefined ? '' : sign < 0 ? 'neg' : sign > 0 ? 'pos' : ''; }
     function refresh() {
       var F = Swing.figures(sheet), r = F.rates;
-      revLine.label.textContent = F.revenueTyped ? 'Revenue (typed)' : 'Revenue (contracts)';
+      revLine.label.textContent = F.revenueTyped ? 'Revenue (Typed)' : 'Revenue (Contracts)';
       revenueIn.placeholder = isNaN(F.autoRevenue) ? 'Type it' : Swing.fmt(F.autoRevenue);
       billedIn.placeholder = isNaN(F.contractHours) ? '\u2014' : Swing.fmt(F.contractHours);
-      laborLine.label.textContent = 'Direct labor (' + hrs(F.sageHours) + ' h \u00D7 $' + r.labor.toFixed(2) + ')';
-      subLow.textContent = 'Overhead excluding taxes & equipment ($' + r.ohLow.toFixed(2) + '/h)';
-      subHigh.textContent = 'Overhead including taxes & equipment ($' + r.ohHigh.toFixed(2) + '/h)';
+      laborLine.label.textContent = 'Direct Labor (' + hrs(F.sageHours) + ' h \u00D7 $' + r.labor.toFixed(2) + ')';
+      subLow.textContent = 'Overhead Excluding Taxes & Equipment ($' + r.ohLow.toFixed(2) + '/h)';
+      subHigh.textContent = 'Overhead Including Taxes & Equipment ($' + r.ohHigh.toFixed(2) + '/h)';
       set('labor', Swing.money$(F.labor)); set('ohLow', Swing.money$(F.ohLow)); set('ohHigh', Swing.money$(F.ohHigh));
       set('profitLow', Swing.money$(F.profitLow) + '  \u00B7  ' + Swing.pct(F.pctLow), F.profitLow);
       set('profitHigh', Swing.money$(F.profitHigh) + '  \u00B7  ' + Swing.pct(F.pctHigh), F.profitHigh);
@@ -662,7 +662,7 @@
       el('div', { class: 'panel-head' }, [el('h2', { text: 'Hours' })]),
       el('div', { class: 'panel-body' }, [hoursRow,
         el('div', { class: 'coda-line' }, [
-          CFG.contractProxy ? el('button', { class: 'btn sm', type: 'button', disabled: coda.busy || !sheet.job, text: coda.busy ? 'Fetching\u2026' : 'Fetch Sage hours from Coda', onclick: function () { fetchSageHours(true); } }) : null,
+          CFG.contractProxy ? el('button', { class: 'btn sm', type: 'button', disabled: coda.busy || !sheet.job, text: coda.busy ? 'Fetching\u2026' : 'Fetch Sage Hours From Coda', onclick: function () { fetchSageHours(true); } }) : null,
           el('span', { class: 'small ' + (coda.err ? 'err-text' : 'muted'), text: coda.msg || (!sheet.job ? 'Add the job number on Job Info to fetch Sage hours.' : sheet.sageHoursAuto ? 'Sage hours came from Coda\u2019s Crew Work Log.' : '') })
         ]),
         el('p', { class: 'muted small hours-help', text: (sheet.contractHoursAuto ? 'Contract hours come from the card\u2019s Hours field. ' : '') + 'Sage hours = job hours + travel time for this job in Coda; type a number to override. Billed hours match contract hours until you type a different number.' })])
@@ -921,7 +921,7 @@
     var d = JSON.parse(JSON.stringify(sheet));
     d.sections = d.sections.map(function (sec) {
       sec.items = Swing.cleanSectionItems(sec).map(function (m) {
-        return { d: (m.d || '').trim(), u: (m.u || '').trim(), pn: String(m.pn == null ? '' : m.pn).trim(), q: String(m.q == null ? '' : m.q).trim(), cq: String(m.cq == null ? '' : m.cq).trim(), n: (m.n || '').trim() };
+        return { d: (m.d || '').trim(), u: (m.u || '').trim(), pn: String(m.pn == null ? '' : m.pn).trim(), q: String(m.q == null ? '' : m.q).trim(), cq: String(m.cq == null ? '' : m.cq).trim(), n: (m.n || '').trim(), a: String(m.a == null ? '' : m.a).trim() };
       });
       return sec;
     }).filter(function (sec) { return sec.items.length || sec.contract || (sec.notes || '').trim() || (sec.title || '').trim(); });

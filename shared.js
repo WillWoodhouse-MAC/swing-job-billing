@@ -240,13 +240,15 @@
     });
   };
 
-  /* Does this card belong to swing job billing? (Cost Code custom field) */
+  /* Does this card belong to swing job billing? (Cost Code custom field; one matching code is enough) */
   P.isSwingCard = function (t) {
     var codes = (CFG.costCodes || []).map(function (c) { return String(c).trim(); });
     if (!codes.length) return Promise.resolve(true);
     var fieldName = String(CFG.costCodeField || 'Cost Code').trim().toLowerCase();
     return P.cardFields(t).then(function (f) {
-      return codes.indexOf(String(f[fieldName] || '').trim()) >= 0;
+      // the field can hold several codes ("3900, 9900", "3900 / 2250", "3900-9900"): any one match is enough
+      var onCard = String(f[fieldName] || '').match(/\d+/g) || [];
+      return onCard.some(function (c) { return codes.indexOf(c) >= 0; });
     }).catch(function () { return true; });   // if Trello can't be read, don't hide anything
   };
 
@@ -504,8 +506,8 @@
     var F = P.figures(d), R8 = F.rates;
     function hrs(n) { return isNaN(n) ? '\u2014' : P.fmt(n); }
     // PROFIT: one full-width box. Left: revenue, material, labor. Right: the two overhead options.
-    var left = [['Revenue (contracts)', P.money$(F.revenue)], ['Material cost', P.money$(F.material)],
-                ['Direct labor (' + hrs(F.sageHours) + ' h \u00D7 $' + R8.labor.toFixed(2) + ')', P.money$(F.labor)]];
+    var left = [['Revenue (Contracts)', P.money$(F.revenue)], ['Material Cost', P.money$(F.material)],
+                ['Direct Labor (' + hrs(F.sageHours) + ' h \u00D7 $' + R8.labor.toFixed(2) + ')', P.money$(F.labor)]];
     var opts = [['OVERHEAD EXCL. TAX & EQUIP. ($' + R8.ohLow.toFixed(2) + '/H)', F.ohLow, F.profitLow, F.pctLow],
                 ['OVERHEAD INCL. TAX & EQUIP. ($' + R8.ohHigh.toFixed(2) + '/H)', F.ohHigh, F.profitHigh, F.pctHigh]];
     var boxH = 82;
