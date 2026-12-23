@@ -413,3 +413,4 @@ body.modal-open { overflow: hidden; }
 .hour-cell.calc b.neg { color: #b3261e; } .hour-cell.calc b.pos { color: #23452a; }
 @media (max-width: 760px) { .sum-boxes { grid-template-columns: 1fr; } .hours-row { grid-template-columns: repeat(2, 1fr); } }
 .hours-help { margin: 10px 0 0; }
+.box.readonly { background: #f4f2ec; color: var(--ink); min-height: 40px; display: flex; align-items: center; }

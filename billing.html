@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Swing Job Billing</title>
-  <link rel="stylesheet" href="./style.css?v=20261223b">
+  <link rel="stylesheet" href="./style.css?v=20261223c">
   <script src="https://p.trellocdn.com/power-up.min.js" crossorigin="anonymous"></script>
   <script>window.TrelloPowerUp || document.write('<script src="https://p.trello.com/power-up.min.js"><\/script>');</script>
-  <script src="./config.js?v=20261223b"></script>
-  <script src="./lz-string.min.js?v=20261223b"></script>
-  <script src="./jspdf.umd.min.js?v=20261223b"></script>
-  <script src="./pdf.min.js?v=20261223b"></script>
-  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261223b';</script>
-  <script src="./contract.js?v=20261223b"></script>
-  <script src="./shared.js?v=20261223b"></script>
-  <script src="./standalone.js?v=20261223b"></script>
+  <script src="./config.js?v=20261223c"></script>
+  <script src="./lz-string.min.js?v=20261223c"></script>
+  <script src="./jspdf.umd.min.js?v=20261223c"></script>
+  <script src="./pdf.min.js?v=20261223c"></script>
+  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261223c';</script>
+  <script src="./contract.js?v=20261223c"></script>
+  <script src="./shared.js?v=20261223c"></script>
+  <script src="./standalone.js?v=20261223c"></script>
 </head>
 <body>
 <header class="appbar">
@@ -60,7 +60,7 @@
   var statusEl = document.getElementById('status');
   var sheet = null, meta = {}, bank = { mats: [], units: [] }, sage = null, dirty = false, view = 'materials';
   var cards = { files: null, busy: '', msg: '', err: false };   // the PDFs on the card
-  var boardForeman = '', boardName = '', fieldForeman = '', cardDue = '', cardDone = false, cardUrl = '';
+  var boardForeman = '', boardName = '', fieldForeman = '', cardDue = '', cardDone = false, cardUrl = '', cardStart = '';
   var msgs = { list: null, members: null, draft: '', busy: false, err: '', me: '', photos: [], progress: '' };
 
   /* ---------- helpers ---------- */
@@ -216,7 +216,8 @@
         ]),
         el('div', { class: 'grid-2' }, [
           field('Completed date', input(sheet, 'completed', { class: 'box', type: 'date' }, function () { sheet.completedAuto = false; refreshChrome(); }), completedHint()),
-          el('div')
+          field('Work dates (card start \u2192 due)', el('div', { class: 'box readonly', text: cardStart && cardDue ? Swing.niceDate(cardStart) + '  \u2192  ' + Swing.niceDate(cardDue) : cardDue ? 'No start date \u2192 ' + Swing.niceDate(cardDue) : 'No dates on the card yet' }),
+            cardStart ? 'Used to look up Sage materials and hours for this date range.' : 'Add a Start date on the Trello card (Dates \u2192 Start date) so the Red Folder knows the work dates.')
         ]),
         field('Notes for the office (whole job)', area(sheet, 'notes', { class: 'box', rows: 3, placeholder: 'e.g. Bill T&M but not to exceed contract' }))
       ])
@@ -949,7 +950,7 @@
   /* ---------- load ---------- */
   Promise.all([
     Swing.loadBest(t),
-    t.card('name', 'address', 'locationName', 'due', 'dueComplete', 'url', 'shortLink'),
+    t.card('name', 'address', 'locationName', 'start', 'due', 'dueComplete', 'url', 'shortLink'),
     Swing.cardFields(t).catch(function () { return {}; }),
     Swing.loadBank(t),
     Swing.isAuthorized(t),
@@ -968,7 +969,7 @@
     fieldForeman = f['foreman'] || '';
     var cardHours = String(f['hours'] || '').replace(/[^\d.]/g, '');
     var p = Swing.parseCardName(card.name);
-    cardDue = Swing.dueToDate(card.due); cardDone = !!card.dueComplete;
+    cardDue = Swing.dueToDate(card.due); cardDone = !!card.dueComplete; cardStart = Swing.dueToDate(card.start);
     cardUrl = card.url || (card.shortLink ? 'https://trello.com/c/' + card.shortLink : '');
     if (saved) {
       sheet = Swing.normalize(saved);

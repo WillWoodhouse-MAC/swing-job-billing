@@ -53,7 +53,7 @@
   function card() {
     if (!token()) return never;
     return cardPromise || (cardPromise = api('cards/' + encodeURIComponent(cardId) +
-      '?fields=name,desc,idList,idBoard,shortLink,url,due,dueComplete,address,locationName&pluginData=true&customFieldItems=true'));
+      '?fields=name,desc,idList,idBoard,shortLink,url,start,due,dueComplete,address,locationName&pluginData=true&customFieldItems=true'));
   }
 
   var t = {
@@ -72,7 +72,7 @@
     set: function () { return Promise.resolve(); },
     card: function () {
       return card().then(function (c) {
-        return { id: c.id, name: c.name, desc: c.desc, idList: c.idList, idBoard: c.idBoard, shortLink: c.shortLink, url: c.url, due: c.due, dueComplete: c.dueComplete,
+        return { id: c.id, name: c.name, desc: c.desc, idList: c.idList, idBoard: c.idBoard, shortLink: c.shortLink, url: c.url, start: c.start, due: c.due, dueComplete: c.dueComplete,
                  address: c.address, locationName: c.locationName, customFieldItems: c.customFieldItems || [] };
       });
     },
