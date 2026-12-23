@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Swing Job Billing</title>
-  <link rel="stylesheet" href="./style.css?v=20261223c">
+  <link rel="stylesheet" href="./style.css?v=20261223e">
   <script src="https://p.trellocdn.com/power-up.min.js" crossorigin="anonymous"></script>
   <script>window.TrelloPowerUp || document.write('<script src="https://p.trello.com/power-up.min.js"><\/script>');</script>
-  <script src="./config.js?v=20261223c"></script>
-  <script src="./lz-string.min.js?v=20261223c"></script>
-  <script src="./jspdf.umd.min.js?v=20261223c"></script>
-  <script src="./pdf.min.js?v=20261223c"></script>
-  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261223c';</script>
-  <script src="./contract.js?v=20261223c"></script>
-  <script src="./shared.js?v=20261223c"></script>
-  <script src="./standalone.js?v=20261223c"></script>
+  <script src="./config.js?v=20261223e"></script>
+  <script src="./lz-string.min.js?v=20261223e"></script>
+  <script src="./jspdf.umd.min.js?v=20261223e"></script>
+  <script src="./pdf.min.js?v=20261223e"></script>
+  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261223e';</script>
+  <script src="./contract.js?v=20261223e"></script>
+  <script src="./shared.js?v=20261223e"></script>
+  <script src="./standalone.js?v=20261223e"></script>
 </head>
 <body>
 <header class="appbar">
@@ -136,6 +136,8 @@
   /* ---------- header + bottom bar ---------- */
   function refreshChrome() {
     if (!sheet) return;
+    var oldStats = document.querySelector('.mat-stats');
+    if (oldStats) oldStats.replaceWith(matStats());
     document.getElementById('title').textContent = sheet.customer || 'New customer';
     document.getElementById('addr').textContent = [sheet.address, sheet.city].filter(Boolean).join(', ') || 'No address yet';
     document.getElementById('jobline').textContent = [sheet.job ? 'Job #' + sheet.job : '', sheet.service, sheet.costCode ? 'Job cost code ' + sheet.costCode : '', sheet.foreman ? 'Foreman ' + sheet.foreman : '', sheet.completed ? 'Completed ' + Swing.niceDate(sheet.completed) + (cardDone ? ' \u2713' : '') : ''].filter(Boolean).join(' \u00B7 ');
@@ -462,9 +464,19 @@
     ]));
     if (cards.msg) body.appendChild(el('p', { class: 'small ' + (cards.err ? 'err-text' : 'muted'), text: cards.msg }));
     page.appendChild(el('section', { class: 'panel' }, [
-      el('div', { class: 'panel-head' }, [el('h2', { text: 'Contracts on this card' }), el('span', { class: 'muted small', text: 'Each PDF becomes its own section' })]),
+      el('div', { class: 'panel-head' }, [el('h2', { text: 'Materials' }), el('span', { class: 'muted small', text: 'Each contract PDF becomes its own section' })]),
+      matStats(),
       body
     ]));
+  }
+
+  function matStats() {
+    var st = Swing.stats(sheet);
+    function tile(n, label, warn) { return el('div', { class: 'mat-stat' + (warn ? ' warn' : '') }, [el('b', { text: String(n) }), el('span', { text: label })]); }
+    return el('div', { class: 'mat-stats' }, [
+      tile(st.items, 'Materials'), tile(st.fromContract, 'On contract'), tile(st.changed, 'Changed', st.changed > 0), tile(st.contracts, st.contracts === 1 ? 'Contract' : 'Contracts'),
+      el('span', { class: 'muted small mat-files', text: 'Contract files on this card:' })
+    ]);
   }
 
   /* ----- one section (one contract) ----- */
@@ -582,7 +594,7 @@
   }
   function move(i, d) { var s = sheet.sections.splice(i, 1)[0]; sheet.sections.splice(i + d, 0, s); touch(); render(); }
 
-  /* ---------- PROFIT · HOURS · MATERIAL boxes and the hours lines ---------- */
+  /* ---------- Profit panel and Hours panel ---------- */
   function renderSummary() {
     var wrap = el('div', { class: 'summary-wrap' });
     function hrs(n) { return isNaN(n) ? '\u2014' : Swing.fmt(n); }
@@ -595,20 +607,16 @@
     var revenueIn = numInput('revenue', 'Revenue'), materialIn = numInput('materialCost', 'Material cost');
     var revLine = line('Revenue (contracts)', revenueIn), laborLine = line('Direct labor', out('labor'));
     var subLow = el('div', { class: 'sum-sub' }), subHigh = el('div', { class: 'sum-sub' });
-    var profit = el('div', { class: 'sum-box profit' }, [
-      el('h3', { text: 'Profit' }),
-      revLine.row, line('Material cost', materialIn).row, laborLine.row,
-      subLow, line('Overhead', out('ohLow')).row, line('Profit', out('profitLow'), 'total').row,
-      subHigh, line('Overhead', out('ohHigh')).row, line('Profit', out('profitHigh'), 'total').row
-    ]);
-    var hoursBox = el('div', { class: 'sum-box' }, [
-      el('h3', { text: 'Hours' }),
-      line('Estimated hours', out('estH')).row, line('Actual hours (Sage)', out('actH')).row,
-      line('Profit (hours)', out('hProfit'), 'total').row, line('Profit %', out('hPct'), 'total').row
-    ]);
-    var matBox = el('div', { class: 'sum-box' }, [
-      el('h3', { text: 'Material' }),
-      line('Materials', out('mItems')).row, line('On contract', out('mOn')).row, line('Changed', out('mChanged')).row, line('Contracts', out('mContracts')).row
+    function opt(sub, ohKey, profitKey) {
+      return el('div', { class: 'profit-opt' }, [sub, line('Overhead', out(ohKey)).row, line('Profit', out(profitKey), 'total').row]);
+    }
+    var profit = el('section', { class: 'panel profit-panel' }, [
+      el('div', { class: 'panel-head' }, [el('h2', { text: 'Profit' }), el('span', { class: 'muted small', text: 'Revenue \u2212 material \u2212 direct labor \u2212 overhead' })]),
+      el('div', { class: 'panel-body profit-grid' }, [
+        el('div', { class: 'profit-in' }, [revLine.row, line('Material cost', materialIn).row, laborLine.row]),
+        opt(subLow, 'ohLow', 'profitLow'),
+        opt(subHigh, 'ohHigh', 'profitHigh')
+      ])
     ]);
     var hoursRow = el('div', { class: 'hours-row' }, [
       el('div', { class: 'hour-cell' }, [el('label', { text: 'Contract Hours' }), numInput('contractHours', 'Contract hours', function () { sheet.contractHoursAuto = false; })]),
@@ -619,7 +627,7 @@
     ]);
     function set(key, text, sign) { var o = outs[key]; o.textContent = text; o.className = sign === undefined ? '' : sign < 0 ? 'neg' : sign > 0 ? 'pos' : ''; }
     function refresh() {
-      var F = Swing.figures(sheet), st = Swing.stats(sheet), r = F.rates;
+      var F = Swing.figures(sheet), r = F.rates;
       revLine.label.textContent = F.revenueTyped ? 'Revenue (typed)' : 'Revenue (contracts)';
       revenueIn.placeholder = isNaN(F.autoRevenue) ? 'Type it' : Swing.fmt(F.autoRevenue);
       laborLine.label.textContent = 'Direct labor (' + hrs(F.sageHours) + ' h \u00D7 $' + r.labor.toFixed(2) + ')';
@@ -628,13 +636,10 @@
       set('labor', Swing.money$(F.labor)); set('ohLow', Swing.money$(F.ohLow)); set('ohHigh', Swing.money$(F.ohHigh));
       set('profitLow', Swing.money$(F.profitLow) + '  \u00B7  ' + Swing.pct(F.pctLow), F.profitLow);
       set('profitHigh', Swing.money$(F.profitHigh) + '  \u00B7  ' + Swing.pct(F.pctHigh), F.profitHigh);
-      set('estH', hrs(F.contractHours)); set('actH', hrs(F.sageHours));
-      set('hProfit', hrs(F.hoursProfit), F.hoursProfit); set('hPct', Swing.pct(F.hoursPct), F.hoursPct);
-      set('mItems', String(st.items)); set('mOn', String(st.fromContract)); set('mChanged', String(st.changed), st.changed ? -1 : 0); set('mContracts', String(st.contracts));
       set('dSage', hrs(F.contractMinusSage), F.contractMinusSage); set('dBilled', hrs(F.contractMinusBilled), F.contractMinusBilled);
     }
     refresh();
-    wrap.appendChild(el('div', { class: 'sum-boxes' }, [profit, hoursBox, matBox]));
+    wrap.appendChild(profit);
     wrap.appendChild(el('section', { class: 'panel hours-panel' }, [
       el('div', { class: 'panel-head' }, [el('h2', { text: 'Hours' })]),
       el('div', { class: 'panel-body' }, [hoursRow,

@@ -439,56 +439,45 @@
     }
     if ((d.notes || '').trim()) notesBox('NOTES', d.notes);
 
-    /* ---- PROFIT · HOURS · MATERIAL boxes, then the hours line ---- */
+    /* ---- PROFIT box, then the HOURS line ---- */
     var F = P.figures(d), R8 = F.rates;
     function hrs(n) { return isNaN(n) ? '\u2014' : P.fmt(n); }
-    var boxes = [
-      { t: 'PROFIT', rows: [
-        ['Revenue (contracts)', P.money$(F.revenue)],
-        ['Material cost', P.money$(F.material)],
-        ['Direct labor (' + hrs(F.sageHours) + ' h \u00D7 $' + R8.labor.toFixed(2) + ')', P.money$(F.labor)],
-        ['Overhead excl. tax & equip. ($' + R8.ohLow.toFixed(2) + '/h)', P.money$(F.ohLow)],
-        ['Profit (overhead $' + R8.ohLow.toFixed(2) + ')', P.money$(F.profitLow) + '  ' + P.pct(F.pctLow), 'bold'],
-        ['Overhead incl. tax & equip. ($' + R8.ohHigh.toFixed(2) + '/h)', P.money$(F.ohHigh)],
-        ['Profit (overhead $' + R8.ohHigh.toFixed(2) + ')', P.money$(F.profitHigh) + '  ' + P.pct(F.pctHigh), 'bold'] ] },
-      { t: 'HOURS', rows: [
-        ['Estimated hours', hrs(F.contractHours)],
-        ['Actual hours', hrs(F.sageHours)],
-        ['Profit (hours)', hrs(F.hoursProfit), 'bold'],
-        ['Profit %', P.pct(F.hoursPct), 'bold'] ] },
-      { t: 'MATERIAL', rows: [
-        ['Materials', String(st.items)],
-        ['On contract', String(st.fromContract)],
-        ['Changed', String(st.changed)],
-        ['Contracts', String(st.contracts)] ] }
-    ];
-    var gapB = 10, widths = [CW * 0.44, CW * 0.28 - gapB, CW * 0.28 - gapB];
-    var boxH = 22 + Math.max.apply(null, boxes.map(function (b) { return b.rows.length; })) * 14 + 6;
-    need(boxH + 70);
-    var bx = M;
-    boxes.forEach(function (b, i) {
-      var w = widths[i];
-      fill(SOFT); doc.roundedRect(bx, y, w, boxH, 5, 5, 'F');
-      font('bold', 8); color(GREEN); doc.text(b.t, bx + 10, y + 14, { charSpace: 0.8 });
-      b.rows.forEach(function (row, k) {
-        var ry = y + 30 + k * 14;
-        font(row[2] ? 'bold' : 'normal', 8); color(row[2] ? INK : MUTED);
-        doc.text(wrap(row[0], w * 0.66)[0], bx + 10, ry);
-        font(row[2] ? 'bold' : 'normal', 9); color(INK);
-        doc.text(row[1], bx + w - 10, ry, { align: 'right' });
-      });
-      bx += w + gapB;
+    // PROFIT: one full-width box. Left: revenue, material, labor. Right: the two overhead options.
+    var left = [['Revenue (contracts)', P.money$(F.revenue)], ['Material cost', P.money$(F.material)],
+                ['Direct labor (' + hrs(F.sageHours) + ' h \u00D7 $' + R8.labor.toFixed(2) + ')', P.money$(F.labor)]];
+    var opts = [['OVERHEAD EXCL. TAX & EQUIP. ($' + R8.ohLow.toFixed(2) + '/H)', F.ohLow, F.profitLow, F.pctLow],
+                ['OVERHEAD INCL. TAX & EQUIP. ($' + R8.ohHigh.toFixed(2) + '/H)', F.ohHigh, F.profitHigh, F.pctHigh]];
+    var boxH = 82;
+    need(boxH + 12 + 70);
+    fill(SOFT); doc.roundedRect(M, y, CW, boxH, 5, 5, 'F');
+    font('bold', 8); color(GREEN); doc.text('PROFIT', M + 10, y + 14, { charSpace: 0.8 });
+    var lw = CW * 0.40, ow = (CW - lw - 30) / 2;
+    left.forEach(function (row, k) {
+      var ry = y + 32 + k * 15;
+      font('normal', 8.5); color(MUTED); doc.text(row[0], M + 10, ry);
+      font('normal', 9.5); color(INK); doc.text(row[1], M + lw, ry, { align: 'right' });
     });
-    y += boxH + 10;
-    // hours line: Contract · Sage · Contract − Sage · Billed · Contract − Billed
+    opts.forEach(function (o, i) {
+      var ox = M + lw + 15 + i * (ow + 10);
+      fill([255, 255, 255]); doc.roundedRect(ox, y + 22, ow, 52, 4, 4, 'F');
+      font('bold', 6); color(MUTED); doc.text(wrap(o[0], ow - 12)[0], ox + 6, y + 33, { charSpace: 0.3 });
+      font('normal', 8.5); color(MUTED); doc.text('Overhead', ox + 6, y + 48);
+      font('normal', 9.5); color(INK); doc.text(P.money$(o[1]), ox + ow - 6, y + 48, { align: 'right' });
+      font('bold', 8.5); color(INK); doc.text('Profit', ox + 6, y + 65);
+      font('bold', 10); doc.text(P.money$(o[2]) + '  ' + P.pct(o[3]), ox + ow - 6, y + 65, { align: 'right' });
+    });
+    y += boxH + 12;
+    // HOURS line: Contract · Sage · Contract − Sage · Billed · Contract − Billed
+    font('bold', 8); color(GREEN); doc.text('HOURS', M, y + 8, { charSpace: 0.8 });
+    y += 14;
     var hcells = [['CONTRACT HOURS', hrs(F.contractHours)], ['SAGE HOURS', hrs(F.sageHours)], ['CONTRACT \u2013 SAGE', hrs(F.contractMinusSage)],
                   ['BILLED HOURS', hrs(F.billedHours)], ['CONTRACT \u2013 BILLED', hrs(F.contractMinusBilled)]];
-    var cw5 = (CW - 4 * 6) / 5;
+    var nC = hcells.length, cw5 = (CW - (nC - 1) * 6) / nC;
     hcells.forEach(function (c, i) {
       var cx = M + i * (cw5 + 6);
       stroke(LINE); doc.setLineWidth(0.8); doc.roundedRect(cx, y, cw5, 36, 4, 4, 'S');
-      font('bold', 6.5); color(MUTED); doc.text(c[0], cx + cw5 / 2, y + 12, { align: 'center', charSpace: 0.4 });
-      font('bold', 13); color(INK); doc.text(c[1], cx + cw5 / 2, y + 28, { align: 'center' });
+      font('bold', 6); color(MUTED); doc.text(c[0], cx + cw5 / 2, y + 12, { align: 'center', charSpace: 0.3 });
+      font('bold', 12); color(INK); doc.text(c[1], cx + cw5 / 2, y + 28, { align: 'center' });
     });
     y += 36 + 16;
 
