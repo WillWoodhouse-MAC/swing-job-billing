@@ -328,13 +328,14 @@
     var r = P.rates();
     var typedRevenue = P.num(d.revenue), autoRevenue = P.contractRevenue(d);
     var revenue = !isNaN(typedRevenue) ? typedRevenue : autoRevenue;
-    var material = P.num(d.materialCost), contractH = P.num(d.contractHours), sageH = P.num(d.sageHours), billedH = P.num(d.billedHours);
+    var material = P.num(d.materialCost), contractH = P.num(d.contractHours), sageH = P.num(d.sageHours), typedBilled = P.num(d.billedHours);
+    var billedH = !isNaN(typedBilled) ? typedBilled : contractH;   // billed = contract hours until someone types a number
     var labor = sageH * r.labor, ohLow = sageH * r.ohLow, ohHigh = sageH * r.ohHigh;
     var m0 = isNaN(material) ? 0 : material;
     var profitLow = revenue - m0 - labor - ohLow, profitHigh = revenue - m0 - labor - ohHigh;
     return {
       rates: r, revenue: revenue, revenueTyped: !isNaN(typedRevenue), autoRevenue: autoRevenue, material: material,
-      contractHours: contractH, sageHours: sageH, billedHours: billedH,
+      contractHours: contractH, sageHours: sageH, billedHours: billedH, billedTyped: !isNaN(typedBilled),
       contractMinusSage: contractH - sageH, contractMinusBilled: contractH - billedH,
       labor: labor, ohLow: ohLow, ohHigh: ohHigh, profitLow: profitLow, profitHigh: profitHigh,
       pctLow: profitLow / revenue, pctHigh: profitHigh / revenue,
