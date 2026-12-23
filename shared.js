@@ -8,9 +8,10 @@
 
   var P = {};
 
-  /* item: d = material, u = unit, q = quantity used (billed), cq = quantity on the contract ('' if added by hand) */
+  /* item: d = material, u = unit, q = quantity used (billed), cq = quantity on the contract ('' if added by hand),
+     a = actual quantity crews entered (from Coda's Materials Used Report; '' until fetched) */
   /* pn = Sage part number (from the Sage Material List when the material is on it) */
-  P.newItem = function () { return { d: '', u: '', pn: '', q: '', cq: '', n: '' }; };
+  P.newItem = function () { return { d: '', u: '', pn: '', q: '', cq: '', n: '', a: '' }; };
 
   /* ---------- Sage Material List (materials.json, copied from Coda every hour) ---------- */
   P.loadSage = function () {
@@ -174,8 +175,14 @@
       x: (d.sections || []).map(function (sec) {
         var c = sec.contract;
         return [c ? c.id : '', c ? c.name : '', c ? (c.at || '') : '', sec.title || '', sec.notes || '',
-          (sec.items || []).map(function (m) { return (function (a) { if ((m.n || '').trim()) a.push(m.n.trim()); return a; })([m.d || '', m.u || '', m.pn || '', String(m.q == null ? '' : m.q), String(m.cq == null ? '' : m.cq)]); }),
-          c && c.total != null ? c.total : null];
+          (sec.items || []).map(function (m) {
+            var a = [m.d || '', m.u || '', m.pn || '', String(m.q == null ? '' : m.q), String(m.cq == null ? '' : m.cq)];
+            var note = (m.n || '').trim(), act = String(m.a == null ? '' : m.a);
+            if (note || act) a.push(note);
+            if (act) a.push(act);
+            return a;
+          }),
+          c && c.total != null ? c.total : null, sec.kind || ''];
       }) };
   }
   function unpackSheet(o) {
@@ -185,8 +192,8 @@
       year: o.y, notes: o.n, ts: o.ts, updated: o.up, by: o.by, pdfId: o.p,
       contractHours: (o.h || [])[0] || '', contractHoursAuto: !!(o.h || [])[1], sageHours: (o.h || [])[2] || '', billedHours: (o.h || [])[3] || '', materialCost: (o.h || [])[4] || '', revenue: (o.h || [])[5] || '', sageHoursAuto: !!(o.h || [])[6],
       sections: o.x.map(function (r) {
-        return { contract: r[0] || r[1] ? { id: r[0], name: r[1], at: r[2], local: /^local-/.test(r[0]), total: r[6] == null ? null : r[6] } : null, title: r[3], notes: r[4],
-          items: (r[5] || []).map(function (a) { return { d: a[0], u: a[1], pn: o.v >= 3 ? a[2] : '', q: a[3], cq: a[4], n: a[5] || '' }; }) };
+        return { contract: r[0] || r[1] ? { id: r[0], name: r[1], at: r[2], local: /^local-/.test(r[0]), total: r[6] == null ? null : r[6] } : null, title: r[3], notes: r[4], kind: r[7] || '',
+          items: (r[5] || []).map(function (a) { return { d: a[0], u: a[1], pn: o.v >= 3 ? a[2] : '', q: a[3], cq: a[4], n: a[5] || '', a: a[6] || '' }; }) };
       }) };
   }
   P.encodeSheet = function (d) { return P.encode(packSheet(d)); };
@@ -372,6 +379,59 @@
     return { items: items.length, fromContract: fromContract, changed: changed, sections: (sheet.sections || []).length, contracts: contracts };
   };
 
+  /* ---------- Actual quantities from Coda (what crews entered on their timesheets) ----------
+     rows: [{ name, unit, qty }] for the whole job. Each contract line gets its actual; materials crews
+     used that aren't on any contract go into a "Not on contract" section, billed at the actual amount. */
+  P.CODA_SECTION = 'Not on contract (from crew timesheets)';
+  P.applyActuals = function (sheet, sage, rows) {
+    function fmtQ(x) { return String(Math.round(x * 1000) / 1000); }
+    function keyOf(name, unit, pn) {
+      var r = pn ? (sage && sage.items.filter(function (x) { return String(x.part) === String(pn); })[0]) : P.matchSage(sage, name, unit, true);
+      if (r && r.part) return 'p' + r.part;
+      return 'n' + nameKey(name) + '|' + unitKey(unit);
+    }
+    // what crews used, by material
+    var used = {}, order = [];
+    rows.forEach(function (r) {
+      var hit = P.matchSage(sage, r.name, r.unit, true);
+      var k = keyOf(r.name, r.unit, hit ? hit.part : '');
+      if (!used[k]) { used[k] = { qty: 0, name: hit ? hit.name : r.name, unit: hit ? hit.unit : r.unit, pn: hit ? hit.part : '', taken: false }; order.push(k); }
+      used[k].qty += r.qty;
+    });
+    var extra = null;
+    (sheet.sections || []).forEach(function (sec) { if (sec.kind === 'coda') extra = sec; });
+    // contract lines (every section except the "Not on contract" one)
+    (sheet.sections || []).forEach(function (sec) {
+      if (sec === extra) return;
+      (sec.items || []).forEach(function (m) {
+        if (!(m.d || '').trim()) return;
+        var u = used[keyOf(m.d, m.u, m.pn)];
+        if (u && !u.taken) { m.a = fmtQ(u.qty); u.taken = true; }
+        else m.a = '0';            // not entered by crews (or already counted on an earlier line)
+      });
+    });
+    // materials used but not on a contract
+    var left = order.filter(function (k) { return !used[k].taken; });
+    if (!extra && left.length) { extra = P.newSection(null); extra.kind = 'coda'; extra.title = P.CODA_SECTION; sheet.sections.push(extra); }
+    if (extra) {
+      var keep = [];
+      (extra.items || []).forEach(function (m) {
+        if (!(m.d || '').trim()) return;
+        var k = keyOf(m.d, m.u, m.pn), u = used[k], untouched = String(m.q) === String(m.a);
+        if (u && !u.taken) { var v = fmtQ(u.qty); if (untouched) m.q = v; m.a = v; u.taken = true; keep.push(m); }
+        else if (!untouched || m.n) { m.a = '0'; keep.push(m); }   // someone changed it: keep it
+      });
+      order.forEach(function (k) {
+        var u = used[k]; if (u.taken) return;
+        var v = fmtQ(u.qty);
+        keep.push({ d: u.name, u: u.unit, pn: u.pn || '', q: v, cq: '', n: '', a: v }); u.taken = true;
+      });
+      extra.items = keep;
+      sheet.sections.splice(sheet.sections.indexOf(extra), 1);              // always the last section
+      if (keep.length || (extra.notes || '').trim()) sheet.sections.push(extra);
+    }
+  };
+
   /* Name shown in Trello: "Balyasny, Valery - 33629 - Swing Job Billing.pdf" */
   P.fileName = function (d) {
     var bits = [(d.customer || 'Customer').trim(), d.job, 'Swing Job Billing'];
@@ -483,7 +543,7 @@
     y += 36 + 16;
 
     /* ---- one block per section: heading bar, table, notes ---- */
-    var BQ = R - 8, CQ = R - 74, CCX = R - 176, UX = R - 252, DW = UX - M - 16, ROW = 20, sage = meta && meta.sage;
+    var BQ = R - 8, AQ = R - 64, CQ = R - 122, CCX = R - 200, UX = R - 272, DW = UX - M - 16, ROW = 20, sage = meta && meta.sage;
     function rowLines(m) { return wrap(m.d || '(no name)', DW); }
     function rowNote(m) {
       var ch = P.change(m);
@@ -499,6 +559,7 @@
       doc.text('UNIT', UX, y + 11, { charSpace: 0.6 });
       doc.text('PART #', CCX, y + 11, { charSpace: 0.6 });
       doc.text(qtyLabel1, CQ, y + 11, { align: 'right', charSpace: 0.6 });
+      doc.text('ACTUAL', AQ, y + 11, { align: 'right', charSpace: 0.6 });
       doc.text(qtyLabel2, BQ, y + 11, { align: 'right', charSpace: 0.6 });
       y += 16;
     }
@@ -546,6 +607,8 @@
         font('normal', 10.5); color(MUTED); doc.text(wrap(m.u || '', CCX - UX - 8)[0] || '', UX, y + 14);
         doc.text(String(m.pn || ''), CCX, y + 14);
         doc.text(isNaN(P.num(m.cq)) ? '\u2014' : String(m.cq), CQ, y + 14, { align: 'right' });
+        var aOff = !isNaN(P.num(m.a)) && !isNaN(P.num(m.cq)) && P.num(m.a) !== P.num(m.cq);
+        color(aOff ? AMBER : MUTED); doc.text(isNaN(P.num(m.a)) ? '\u2014' : String(m.a), AQ, y + 14, { align: 'right' });
         font('bold', 11); color(ch === 'same' ? INK : AMBER); doc.text(String(m.q === '' || m.q == null ? '\u2014' : m.q), BQ, y + 14, { align: 'right' });
         y += rh;
         stroke(LINE); doc.setLineWidth(0.5); doc.line(M, y, R, y);
@@ -561,8 +624,9 @@
       var tot = {}, order = [];
       P.cleanItems(d).forEach(function (m) {
         var k = [(m.d || '').trim().toLowerCase(), (m.u || '').trim().toLowerCase(), String(m.pn || '').trim()].join('|');
-        if (!tot[k]) { tot[k] = { d: m.d, u: m.u, pn: m.pn, q: 0, cq: 0, hasCq: false }; order.push(k); }
-        var q = P.num(m.q), cq = P.num(m.cq);
+        if (!tot[k]) { tot[k] = { d: m.d, u: m.u, pn: m.pn, q: 0, cq: 0, hasCq: false, a: 0, hasA: false }; order.push(k); }
+        var q = P.num(m.q), cq = P.num(m.cq), aq = P.num(m.a);
+        if (!isNaN(aq)) { tot[k].a += aq; tot[k].hasA = true; }
         if (!isNaN(q)) tot[k].q += q;
         if (!isNaN(cq)) { tot[k].cq += cq; tot[k].hasCq = true; }
       });
@@ -581,6 +645,7 @@
         font('normal', 10.5); color(MUTED); doc.text(wrap(m.u || '', CCX - UX - 8)[0] || '', UX, y + 14);
         doc.text(String(m.pn || ''), CCX, y + 14);
         doc.text(m.hasCq ? P.fmt(m.cq) : '\u2014', CQ, y + 14, { align: 'right' });
+        doc.text(m.hasA ? P.fmt(m.a) : '\u2014', AQ, y + 14, { align: 'right' });
         font('bold', 11); color(INK); doc.text(P.fmt(m.q), BQ, y + 14, { align: 'right' });
         y += rh; stroke(LINE); doc.setLineWidth(0.5); doc.line(M, y, R, y);
       });
@@ -759,6 +824,21 @@
       return res.json().catch(function () { return { ok: false, error: 'The relay doesn\u2019t have the Coda hours code yet (it answered ' + res.status + '). Paste the new worker code into Cloudflare.' }; });
     }).then(function (out) {
       if (!out.ok) throw new Error(out.error || 'Coda hours failed');
+      return out;
+    });
+  };
+
+  P.materialsFromCoda = function (t, jobNumber) {
+    if (!CFG.contractProxy) return Promise.reject(new Error('The relay address isn\u2019t set in config.js.'));
+    var job = String(jobNumber || '').replace(/[^0-9]/g, '');
+    if (!job) return Promise.reject(new Error('This card has no job number.'));
+    return rest(t).then(function (c) {
+      return fetch(CFG.contractProxy, { method: 'POST', headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ action: 'materials', key: CFG.appKey, token: c.token, card: c.cardId, jobNumber: job }) });
+    }).then(function (res) {
+      return res.json().catch(function () { return { ok: false, error: 'The relay doesn\u2019t have the Coda materials code yet (it answered ' + res.status + '). Paste the new worker code into Cloudflare.' }; });
+    }).then(function (out) {
+      if (!out.ok) throw new Error(out.error || 'Coda materials failed');
       return out;
     });
   };

@@ -3,6 +3,8 @@
 //     web pages download attachments directly).
 //  3. Reads a job's Sage hours from Coda (Crew Work Log in the "Estimated vs Actual Hours"
 //     doc). Read only: it never writes to Coda or presses a button.
+//  4. Reads the materials crews entered for a job (Materials Used Report in "MWA Material
+//     Management"), added up by material and unit. Read only.
 //  2. Saves the Red Folder PDF into the job's "Approved Contracts" folder in Google Drive,
 //     replacing the previous copy so there is only ever one.
 // Every request must carry the person's own Trello sign-in; Drive saving also checks that
@@ -18,6 +20,8 @@ const CUSTOMER_LIST_FOLDER_ID = '1ka29mL0XhpxjHuHANNgzigZbQsGGNzYp';
 const FOLDER = 'application/vnd.google-apps.folder';
 const HOURS_DOC = 'zdeBeGRHzE';             // Coda doc "Estimated vs Actual Hours"
 const CREW_WORK_LOG = 'grid-ndl4XVC-Lm';    // its "Crew Work Log" table
+const MATERIAL_DOC = 'h16qsKYD7b';         // Coda doc "MWA Material Management"
+const MATERIALS_REPORT = 'grid-aJxdw8xedK'; // its "Materials Used Report" (crew timesheets, all time)
 const CODA_HOSTS = ['https://coda.io/apis/v1', 'https://docs.superhuman.com/apis/v1'];
 
 export default {
@@ -35,6 +39,10 @@ export default {
     try { job = JSON.parse(await request.text()); } catch (e) { return new Response('bad request', { status: 400, headers: cors }); }
     if (job && job.action === 'hours') {
       try { return json(await sageHours(job, env)); }
+      catch (e) { return json({ ok: false, error: String((e && e.message) || e) }, e && e.status ? e.status : 500); }
+    }
+    if (job && job.action === 'materials') {
+      try { return json(await jobMaterials(job, env)); }
       catch (e) { return json({ ok: false, error: String((e && e.message) || e) }, e && e.status ? e.status : 500); }
     }
     if (job && job.action === 'drive') {
@@ -81,15 +89,7 @@ async function sageHours(job, env) {
   if (!env.CODA_API_TOKEN) fail('Coda hours are not set up in the relay yet (CODA_API_TOKEN).', 501);
   await checkMember(key, token, card);
 
-  const rows = [];
-  let next = `/docs/${HOURS_DOC}/tables/${CREW_WORK_LOG}/rows?useColumnNames=true&valueFormat=simple&limit=500&query=${encodeURIComponent('"Job Number":' + jobNumber)}`;
-  let host = null;
-  for (let page = 0; next && page < 40; page++) {
-    const res = await codaGet(env, next, host);
-    host = res.host;
-    for (const r of res.data.items || []) rows.push(r.values || {});
-    next = res.data.nextPageLink ? res.data.nextPageLink.replace(/^https:\/\/[^/]+\/apis\/v1/, '') : null;
-  }
+  const rows = await codaJobRows(env, HOURS_DOC, CREW_WORK_LOG, jobNumber);
   const n = v => { const x = parseFloat(String(v == null ? '' : v).replace(/[^0-9.\-]/g, '')); return isNaN(x) ? 0 : x; };
   let jobH = 0, travel = 0, total = 0, count = 0, first = '', last = '';
   for (const v of rows) {
@@ -103,6 +103,50 @@ async function sageHours(job, env) {
   }
   const r2 = x => Math.round(x * 100) / 100;
   return { ok: true, jobNumber, entries: count, jobHours: r2(jobH), travelTime: r2(travel), totalHours: r2(total), firstDate: first, lastDate: last };
+}
+
+/* All rows of a Coda table for one job number (simple values, column names as keys) */
+async function codaJobRows(env, doc, table, jobNumber) {
+  const rows = [];
+  let next = `/docs/${doc}/tables/${table}/rows?useColumnNames=true&valueFormat=simple&limit=500&query=${encodeURIComponent('"Job Number":' + jobNumber)}`;
+  let host = null;
+  for (let page = 0; next && page < 40; page++) {
+    const res = await codaGet(env, next, host);
+    host = res.host;
+    for (const r of res.data.items || []) rows.push(r.values || {});
+    next = res.data.nextPageLink ? res.data.nextPageLink.replace(/^https:\/\/[^/]+\/apis\/v1/, '') : null;
+  }
+  return rows;
+}
+
+/* ---------- 4. Materials crews entered for a job, from the Materials Used Report (read only) ---------- */
+async function jobMaterials(job, env) {
+  const { key, token, card } = job;
+  const jobNumber = String(job.jobNumber || '').trim();
+  if (!key || !token || !/^[0-9a-f]{24}$/.test(card || '') || !/^\d{1,9}$/.test(jobNumber)) fail('bad request');
+  if (!env.CODA_API_TOKEN) fail('Coda is not set up in the relay yet (CODA_API_TOKEN).', 501);
+  await checkMember(key, token, card);
+  const rows = await codaJobRows(env, MATERIAL_DOC, MATERIALS_REPORT, jobNumber);
+  // the "… View" columns show an entry after any correction, so they are used when filled in
+  const pick = (v, col) => { const a = v[col + ' View']; return a !== undefined && a !== null && a !== '' ? a : v[col]; };
+  const byKey = new Map();
+  let count = 0, first = '', last = '';
+  for (const v of rows) {
+    if (String(pick(v, 'Job Number')).replace(/[^0-9]/g, '') !== jobNumber) continue;
+    const name = String(v['Material Name'] || '').trim();
+    const unit = String(pick(v, 'Unit of Measure') || '').trim();
+    const qty = parseFloat(String(pick(v, 'Quantity') == null ? '' : pick(v, 'Quantity')).replace(/[^0-9.\-]/g, ''));
+    if (!name || isNaN(qty)) continue;
+    count++;
+    const k = name.toLowerCase() + '|' + unit.toLowerCase();
+    const cur = byKey.get(k) || { name, unit, qty: 0 };
+    cur.qty += qty; byKey.set(k, cur);
+    const d = String(pick(v, 'Date') || '').slice(0, 10);
+    if (d && (!first || d < first)) first = d;
+    if (d && (!last || d > last)) last = d;
+  }
+  const materials = [...byKey.values()].map(m => ({ name: m.name, unit: m.unit, qty: Math.round(m.qty * 1000) / 1000 }));
+  return { ok: true, jobNumber, entries: count, materials, firstDate: first, lastDate: last };
 }
 
 async function codaGet(env, path, host) {

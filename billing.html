@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Swing Job Billing</title>
-  <link rel="stylesheet" href="./style.css?v=20261223g">
+  <link rel="stylesheet" href="./style.css?v=20261223i">
   <script src="https://p.trellocdn.com/power-up.min.js" crossorigin="anonymous"></script>
   <script>window.TrelloPowerUp || document.write('<script src="https://p.trello.com/power-up.min.js"><\/script>');</script>
-  <script src="./config.js?v=20261223g"></script>
-  <script src="./lz-string.min.js?v=20261223g"></script>
-  <script src="./jspdf.umd.min.js?v=20261223g"></script>
-  <script src="./pdf.min.js?v=20261223g"></script>
-  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261223g';</script>
-  <script src="./contract.js?v=20261223g"></script>
-  <script src="./shared.js?v=20261223g"></script>
-  <script src="./standalone.js?v=20261223g"></script>
+  <script src="./config.js?v=20261223i"></script>
+  <script src="./lz-string.min.js?v=20261223i"></script>
+  <script src="./jspdf.umd.min.js?v=20261223i"></script>
+  <script src="./pdf.min.js?v=20261223i"></script>
+  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261223i';</script>
+  <script src="./contract.js?v=20261223i"></script>
+  <script src="./shared.js?v=20261223i"></script>
+  <script src="./standalone.js?v=20261223i"></script>
 </head>
 <body>
 <header class="appbar">
@@ -62,6 +62,7 @@
   var cards = { files: null, busy: '', msg: '', err: false };   // the PDFs on the card
   var boardForeman = '', boardName = '', fieldForeman = '', cardDue = '', cardDone = false, cardUrl = '', cardStart = '';
   var coda = { busy: false, msg: '', err: false };   // Sage hours from Coda
+  var codaMat = { busy: false, msg: '', err: false, rows: null };   // actual quantities from crew timesheets (Coda)
   var CODA_MATERIAL_PAGE = CFG.codaMaterialPage || 'https://docs.superhuman.com/d/_dh16qsKYD7b';
   var msgs = { list: null, members: null, draft: '', busy: false, err: '', me: '', photos: [], progress: '' };
 
@@ -219,9 +220,7 @@
           field('Foreman', foremanBox, foremanHint)
         ]),
         el('div', { class: 'grid-2' }, [
-          field('Completed date', input(sheet, 'completed', { class: 'box', type: 'date' }, function () { sheet.completedAuto = false; refreshChrome(); }), completedHint()),
-          field('Work dates (card start \u2192 due)', el('div', { class: 'box readonly', text: cardStart && cardDue ? Swing.niceDate(cardStart) + '  \u2192  ' + Swing.niceDate(cardDue) : cardDue ? 'No start date \u2192 ' + Swing.niceDate(cardDue) : 'No dates on the card yet' }),
-            cardStart ? 'Used to look up Sage materials and hours for this date range.' : 'Add a Start date on the Trello card (Dates \u2192 Start date) so the Red Folder knows the work dates.')
+          field('Completed date', input(sheet, 'completed', { class: 'box', type: 'date' }, function () { sheet.completedAuto = false; refreshChrome(); }), completedHint())
         ]),
         field('Notes for the office (whole job)', area(sheet, 'notes', { class: 'box', rows: 3, placeholder: 'e.g. Bill T&M but not to exceed contract' }))
       ])
@@ -477,7 +476,20 @@
     function tile(n, label, warn) { return el('div', { class: 'mat-stat' + (warn ? ' warn' : '') }, [el('b', { text: String(n) }), el('span', { text: label })]); }
     return el('div', { class: 'mat-stats' }, [
       tile(st.items, 'Materials'), tile(st.fromContract, 'On contract'), tile(st.changed, 'Changed', st.changed > 0), tile(st.contracts, st.contracts === 1 ? 'Contract' : 'Contracts'),
+      el('div', { class: 'coda-line mat-coda' }, [
+        CFG.contractProxy ? el('button', { class: 'btn sm', type: 'button', disabled: codaMat.busy || !sheet.job, text: codaMat.busy ? 'Fetching\u2026' : 'Fetch actuals from Coda', onclick: function () { fetchMaterials(true); } }) : null,
+        el('span', { class: 'small ' + (codaMat.err ? 'err-text' : 'muted'), text: codaMat.msg || (!sheet.job ? 'Add the job number on Job Info to fetch actual materials.' : '') })
+      ]),
       el('span', { class: 'muted small mat-files', text: 'Contract files on this card:' })
+    ]);
+  }
+
+  /* Actual quantity crews entered (read only); amber when it differs from the contract */
+  function actualCell(m) {
+    var a = Swing.num(m.a), cq = Swing.num(m.cq);
+    var off = !isNaN(a) && !isNaN(cq) && a !== cq;
+    return el('div', { class: 'm-act num' + (off ? ' off' : ''), title: off ? 'Crews entered ' + m.a + ', the contract has ' + m.cq : 'Quantity crews entered (Coda)' }, [
+      el('span', { class: 'lbl', text: 'Actual ' }), el('b', { text: isNaN(a) ? '\u2014' : String(m.a) })
     ]);
   }
 
@@ -537,6 +549,7 @@
         el('div', { class: 'm-cq num', title: 'Quantity on the contract' }, [
           el('span', { class: 'lbl', text: 'Contract ' }), el('b', { text: isNaN(Swing.num(m.cq)) ? '\u2014' : String(m.cq) })
         ]),
+        actualCell(m),
         el('div', { class: 'm-qty' }, [el('span', { class: 'lbl', text: 'Billed' }), stepper(m, 'q', 'billed quantity', refreshFlag)]),
         el('button', { class: 'x', type: 'button', 'aria-label': 'Remove material', title: 'Remove', text: '\u00D7', onclick: function () {
           sec.items.splice(sec.items.indexOf(m), 1); wrap.remove(); touch(); refreshMeta();
@@ -584,7 +597,7 @@
     page.appendChild(el('section', { class: 'panel' }, [
       head,
       el('div', { class: 'table' }, [
-        el('div', { class: 'tr th bill-grid' }, [el('span', { text: 'Material' }), el('span', { text: 'Unit' }), el('span', { text: 'Part #' }), el('span', { class: 'r', text: 'Contract' }), el('span', { class: 'c', text: 'Billed' }), el('span')]),
+        el('div', { class: 'tr th bill-grid' }, [el('span', { text: 'Material' }), el('span', { text: 'Unit' }), el('span', { text: 'Part #' }), el('span', { class: 'r', text: 'Contract' }), el('span', { class: 'r', text: 'Actual' }), el('span', { class: 'c', text: 'Billed' }), el('span')]),
         rows
       ]),
       el('div', { class: 'loc-foot' }, [addBtn]),
@@ -678,6 +691,27 @@
       softRender();
     }).catch(function (err) {
       coda.busy = false; coda.err = true; coda.msg = 'Couldn\u2019t get Sage hours: ' + ((err && err.message) || err);
+      softRender();
+    });
+  }
+
+  /* Actual quantities from Coda's Materials Used Report (what crews entered), read only */
+  function fetchMaterials(manual) {
+    if (codaMat.busy || !sheet || !sheet.job || !CFG.contractProxy) return;
+    codaMat.busy = true; codaMat.err = false; codaMat.msg = 'Asking Coda\u2026';
+    if (manual) render();
+    Swing.materialsFromCoda(t, sheet.job).then(function (out) {
+      codaMat.busy = false;
+      if (!out.entries) { codaMat.msg = 'No crew timesheet materials in Coda for job #' + out.jobNumber + ' yet.'; softRender(); return; }
+      codaMat.rows = out.materials;
+      var before = Swing.encodeSheet(sheet);
+      Swing.applyActuals(sheet, sage, out.materials);
+      if (Swing.encodeSheet(sheet) !== before) touch();
+      codaMat.msg = 'Actual = what crews entered on timesheets (Coda): ' + out.entries + ' entr' + (out.entries === 1 ? 'y' : 'ies') +
+        (out.firstDate ? ', ' + Swing.niceDate(out.firstDate) + (out.lastDate && out.lastDate !== out.firstDate ? ' \u2013 ' + Swing.niceDate(out.lastDate) : '') : '') + '.';
+      softRender();
+    }).catch(function (err) {
+      codaMat.busy = false; codaMat.err = true; codaMat.msg = 'Couldn\u2019t get actual materials: ' + ((err && err.message) || err);
       softRender();
     });
   }
@@ -842,6 +876,7 @@
         sec.items = items;
         sec.contract = { id: att.id, name: att.name || att.fileName, at: whenStr(), local: !!att.local, total: typeof res.total === 'number' ? res.total : null };
         if (!target) sheet.sections.push(sec);
+        if (codaMat.rows) Swing.applyActuals(sheet, sage, codaMat.rows);
         cards.msg = plural(chosen.length, 'material') + ' loaded from ' + (att.name || 'the PDF') + '. Change Billed to what was used, then save.'; cards.err = false;
         touch(); close(); render();
       }
@@ -1051,6 +1086,7 @@
       findFiles().then(function (files) { if (!saved) loadAllIfNew(files); });
       loadMessages();
       if (sheet.job && CFG.contractProxy && (sheet.sageHoursAuto || !sheet.sageHours)) fetchSageHours(false);
+      if (sheet.job && CFG.contractProxy) fetchMaterials(false);
     }
   }).catch(function (err) {
     page.textContent = '';
