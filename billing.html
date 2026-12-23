@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Swing Job Billing</title>
-  <link rel="stylesheet" href="./style.css?v=20261223k">
+  <link rel="stylesheet" href="./style.css?v=20261223l">
   <script src="https://p.trellocdn.com/power-up.min.js" crossorigin="anonymous"></script>
   <script>window.TrelloPowerUp || document.write('<script src="https://p.trello.com/power-up.min.js"><\/script>');</script>
-  <script src="./config.js?v=20261223k"></script>
-  <script src="./lz-string.min.js?v=20261223k"></script>
-  <script src="./jspdf.umd.min.js?v=20261223k"></script>
-  <script src="./pdf.min.js?v=20261223k"></script>
-  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261223k';</script>
-  <script src="./contract.js?v=20261223k"></script>
-  <script src="./shared.js?v=20261223k"></script>
-  <script src="./standalone.js?v=20261223k"></script>
+  <script src="./config.js?v=20261223l"></script>
+  <script src="./lz-string.min.js?v=20261223l"></script>
+  <script src="./jspdf.umd.min.js?v=20261223l"></script>
+  <script src="./pdf.min.js?v=20261223l"></script>
+  <script>if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.min.js?v=20261223l';</script>
+  <script src="./contract.js?v=20261223l"></script>
+  <script src="./shared.js?v=20261223l"></script>
+  <script src="./standalone.js?v=20261223l"></script>
 </head>
 <body>
 <header class="appbar">
@@ -597,7 +597,7 @@
     page.appendChild(el('section', { class: 'panel' }, [
       head,
       el('div', { class: 'table' }, [
-        el('div', { class: 'tr th bill-grid' }, [el('span', { text: 'Material' }), el('span', { text: 'Unit' }), el('span', { text: 'Part #' }), el('span', { class: 'r', text: 'Contract' }), el('span', { class: 'r', text: 'Actual' }), el('span', { class: 'c', text: 'Billed' }), el('span')]),
+        el('div', { class: 'tr th bill-grid' }, [el('span', { text: 'Material' }), el('span', { text: 'Unit' }), el('span', { text: 'Part #' }), el('span', { class: 'r', text: 'Contract' }), el('span', { class: 'r', text: 'Actual', title: 'Crew timesheets for now; Sage & Inventory once that fetch is set up' }), el('span', { class: 'c', text: 'Billed' }), el('span')]),
         rows
       ]),
       el('div', { class: 'loc-foot' }, [addBtn]),
@@ -707,7 +707,7 @@
       var before = Swing.encodeSheet(sheet);
       Swing.applyActuals(sheet, sage, out.materials);
       if (Swing.encodeSheet(sheet) !== before) touch();
-      codaMat.msg = 'Actual = what crews entered on timesheets (Coda): ' + out.entries + ' entr' + (out.entries === 1 ? 'y' : 'ies') +
+      codaMat.msg = 'Actual = crew timesheets for now (plant material not included until the Sage & Inventory fetch is set up): ' + out.entries + ' entr' + (out.entries === 1 ? 'y' : 'ies') +
         (out.firstDate ? ', ' + Swing.niceDate(out.firstDate) + (out.lastDate && out.lastDate !== out.firstDate ? ' \u2013 ' + Swing.niceDate(out.lastDate) : '') : '') + '.';
       softRender();
     }).catch(function (err) {
